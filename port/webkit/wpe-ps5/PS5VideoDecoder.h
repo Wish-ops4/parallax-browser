@@ -57,8 +57,10 @@ struct ps5wk_vdec_backend {
     const char* name;
     unsigned codecs; /* PS5WK_VCODEC_* */
     int max_width, max_height;
-    /* Brings up a decoder; *frame_bytes / *frame_align: what an output buffer needs. */
-    void* (*open)(unsigned codec, unsigned profile, unsigned bit_depth, int width, int height,
+    /* Brings up a decoder; *frame_bytes / *frame_align: what an output buffer needs.
+     * level: H.264 level_idc (x10) to size the decoder's DPB for, 0 = from the size
+     * (Videodec2 holds as many reference frames as that level allows at width x height). */
+    void* (*open)(unsigned codec, unsigned profile, unsigned bit_depth, unsigned level, int width, int height,
         size_t* frame_bytes, size_t* frame_align, char* error, size_t error_size);
     /* One access unit, the picture (if any) into frame. pts_ns: the buffer PTS (the fake reorders by it). */
     int (*decode)(void* decoder, const void* au, size_t size, uint64_t pts, int64_t pts_ns, void* frame, struct ps5wk_vdec_picture*);

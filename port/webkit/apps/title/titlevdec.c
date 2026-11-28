@@ -46,13 +46,17 @@ static double flexible_mb(void)
     return size / 1048576.0;
 }
 
-static void *tv_open(unsigned codec, unsigned profile, unsigned depth, int width, int height, size_t *frame_bytes,
-    size_t *frame_align, char *error, size_t error_size)
+static void *tv_open(unsigned codec, unsigned profile, unsigned depth, unsigned level, int width, int height,
+    size_t *frame_bytes, size_t *frame_align, char *error, size_t error_size)
 {
     vdec2_config_t c;
     memset(&c, 0, sizeof c);
     c.width = width;
     c.height = height;
+    /* 0: vdec2's level for the size (H.264 4.1 up to 1080p). PS5VideoDecoder
+     * asks for more when a stream's SPS wants more reference frames than
+     * that level's DPB holds (Videodec2 fails every AU otherwise). */
+    c.level = codec == PS5WK_VCODEC_H264 ? level : 0;
     c.caller_frames = 1;
     /* Spike 9: depth 4 nearly doubles 8K throughput but needs 223 MB of
      * flexible memory there (139 MB at depth 2, still 79 fps). Since pages

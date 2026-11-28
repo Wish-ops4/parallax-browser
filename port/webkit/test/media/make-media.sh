@@ -10,6 +10,9 @@
 #   sync-720p30-h264.mp4    1280x720 30 fps H.264 High, AAC-LC 48 kHz stereo, 60 s
 #   sync-1080p30-h264.mp4   1920x1080 30 fps H.264 High, AAC-LC, 60 s
 #   sync-1080p60-h264.mp4   1920x1080 60 fps H.264 High, AAC-LC, 30 s
+#   refs10-1080p-h264.mp4   1920x1080 24 fps H.264 High level 5.0 with 10 reference frames
+#                           (miruro.tv's stream): more than level 4.1's DPB at 1080p, which
+#                           Videodec2 is opened at by default; AAC, 20 s
 #   sync-1080p30-vp9.webm   1920x1080 30 fps VP9, Opus, 30 s
 #   sync-2160p30-hevc.mp4   3840x2160 30 fps HEVC Main (x265 with B-frames), AAC, 30 s  (hardware decoding, step 2b)
 #   sync-2160p30-hevc10.mp4 3840x2160 30 fps HEVC Main10, AAC, 30 s
@@ -65,6 +68,7 @@ AAC="-c:a aac -b:a 128k -movflags +faststart"
 make sync-720p30-h264.mp4  1280x720  30 60 "$H264 3M"  "$AAC"
 make sync-1080p30-h264.mp4 1920x1080 30 60 "$H264 6M"  "$AAC"
 make sync-1080p60-h264.mp4 1920x1080 60 30 "$H264 9M"  "$AAC"
+make refs10-1080p-h264.mp4 1920x1080 24 20 "-c:v libx264 -profile:v high -level:v 5.0 -preset veryfast -pix_fmt yuv420p -g 48 -x264-params ref=10:bframes=3 -b:v 6M" "$AAC"
 make sync-1080p30-vp9.webm 1920x1080 30 30 "-c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -g 60 -b:v 4M" "-c:a libopus -b:a 128k"
 # HEVC for the title's hardware decoder (Videodec2): hvc1 in MP4, as VR sites serve it.
 HEVC="-c:v hevc_videotoolbox -tag:v hvc1 -g 60 -b:v"

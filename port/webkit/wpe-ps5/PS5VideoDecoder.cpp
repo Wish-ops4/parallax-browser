@@ -124,6 +124,13 @@ struct Decoder {
     void* hw { nullptr };
     unsigned codec { 0 }, profile { 0 }, bitDepth { 8 };
     int width { 0 }, height { 0 };
+    // H.264: the level the decoder was opened at (0: Videodec2's for the
+    // size, h264DefaultLevel); raised by growDecoder for a stream with more
+    // reference frames than that level holds. dpbShort: a raise didn't
+    // give the stream's DPB (no level holds it, or the open failed): not
+    // tried again until the next DOPEN.
+    unsigned level { 0 };
+    bool dpbShort { false };
     uint64_t formatChanges { 0 };
     size_t frameBytes { 0 }, frameAlign { 0 };
     bool needKeyframe { true };
@@ -427,7 +434,36 @@ static unsigned h264MaxDpbMbs(unsigned level)
     }
 }
 
-static std::string describeH264SPS(const uint8_t* nal, size_t n, unsigned* codedWidth = nullptr, unsigned* codedHeight = nullptr)
+// The level Videodec2 opens H.264 at when none is asked for: from the size
+// padded to 64, as spikes/09-hw-decode/vdec2.c's level_for (4.1 up to 1080p).
+static unsigned h264DefaultLevel(int width, int height)
+{
+    const int64_t px = static_cast<int64_t>((width + 63) & ~63) * ((height + 63) & ~63);
+    return px <= 2228224 ? 41 : px <= 8912896 ? 52 : 62;
+}
+
+// Frames a level's DPB holds in a decoder of that size (16 at most).
+static unsigned h264DpbFrames(unsigned level, int width, int height)
+{
+    const unsigned mbs = static_cast<unsigned>(((width + 63) & ~63) / 16) * static_cast<unsigned>(((height + 63) & ~63) / 16);
+    return mbs ? std::min(16u, h264MaxDpbMbs(level) / mbs) : 16;
+}
+
+// The lowest level from `floor` up whose DPB holds `frames` at that size; 0: none does.
+static unsigned h264LevelForDpb(unsigned frames, int width, int height, unsigned floor)
+{
+    static const unsigned levels[] = { 41, 42, 50, 51, 52, 60, 61, 62 };
+    for (unsigned level : levels) {
+        if (level >= floor && h264DpbFrames(level, width, height) >= frames)
+            return level;
+    }
+    return 0;
+}
+
+// dpbNeeded: the frames the stream keeps for reference and reordering
+// (max_num_ref_frames, or the VUI's max_dec_frame_buffering if larger).
+static std::string describeH264SPS(const uint8_t* nal, size_t n, unsigned* codedWidth = nullptr, unsigned* codedHeight = nullptr,
+    unsigned* dpbNeeded = nullptr)
 {
     // nal: the SPS NAL unit after its start code (header byte first).
     if (n < 4)
@@ -532,6 +568,8 @@ static std::string describeH264SPS(const uint8_t* nal, size_t n, unsigned* coded
         }
     }
     unsigned heightMbs = heightMapUnits * (frameMbsOnly ? 1 : 2);
+    if (dpbNeeded && !b.overrun)
+        *dpbNeeded = std::min(16u, std::max(refs, maxDecFrames > 0 ? static_cast<unsigned>(maxDecFrames) : 0u));
     unsigned dpbMbs = h264MaxDpbMbs(level == 11 && (constraints & 0x10) && profile != 100 ? 9 : level);
     unsigned dpbFrames = dpbMbs && widthMbs * heightMbs ? std::min(16u, dpbMbs / (widthMbs * heightMbs)) : 0;
     char line[320];
@@ -545,10 +583,11 @@ static std::string describeH264SPS(const uint8_t* nal, size_t n, unsigned* coded
     return line;
 }
 
-// The largest coded size among the SPSs of an Annex-B buffer (H.264 only); false: none read.
-static bool h264SequenceSize(const std::vector<uint8_t>& sets, int& width, int& height)
+// The largest coded size and DPB among the SPSs of an Annex-B buffer (H.264 only); false: none read.
+static bool h264SequenceInfo(const std::vector<uint8_t>& sets, int& width, int& height, unsigned& dpbFrames)
 {
     width = height = 0;
+    dpbFrames = 0;
     const uint8_t* p = sets.data();
     size_t n = sets.size();
     for (size_t k = 0; k + 3 < n; k++) {
@@ -559,11 +598,12 @@ static bool h264SequenceSize(const std::vector<uint8_t>& sets, int& width, int& 
             end++;
         if (end + 2 >= n)
             end = n;
-        unsigned w = 0, h = 0;
+        unsigned w = 0, h = 0, dpb = 0;
         if ((p[start] & 0x1f) == 7) {
-            describeH264SPS(p + start, end - start, &w, &h);
+            describeH264SPS(p + start, end - start, &w, &h, &dpb);
             width = std::max(width, static_cast<int>(w));
             height = std::max(height, static_cast<int>(h));
+            dpbFrames = std::max(dpbFrames, dpb);
         }
         k = end - 1;
     }
@@ -1236,7 +1276,7 @@ static void recover(Decoder& d, uint32_t epoch)
 }
 
 static void drain(Decoder&, uint32_t epoch);
-static void growDecoder(Decoder&, int width, int height, uint32_t epoch);
+static void growDecoder(Decoder&, int width, int height, unsigned dpbFrames, uint32_t epoch);
 
 static void processAU(Decoder& d, AccessUnit& au)
 {
@@ -1352,12 +1392,23 @@ static void processAU(Decoder& d, AccessUnit& au)
             // (0x811d0302/0303, switch-h264.mp4 at 544x960 in a 400x704
             // decoder, 2026-11-20; the caps keep the MP4's size, so no DOPEN
             // reopens it). The decoder is reopened at the bigger size here.
+            //
+            // Likewise an SPS with more reference frames than the decoder's
+            // level holds at its size: Videodec2 sizes its DPB from the
+            // level (4.1 up to 1080p: 4 frames there), and fails every AU
+            // of such a stream from the IDR on with 0x811d0302/0303, so no
+            // picture ever came (miruro.tv's 1080p level 5.0 with 10
+            // reference frames, 2026-11-28). The decoder is reopened at
+            // the lowest level that holds them.
             int sequenceWidth = 0, sequenceHeight = 0;
-            bool grows = d.codec == PS5WK_VCODEC_H264 && h264SequenceSize(sequence, sequenceWidth, sequenceHeight)
-                && (sequenceWidth > d.width || sequenceHeight > d.height);
-            if (grows) {
+            unsigned sequenceDpb = 0;
+            bool known = d.codec == PS5WK_VCODEC_H264 && h264SequenceInfo(sequence, sequenceWidth, sequenceHeight, sequenceDpb);
+            bool grows = known && (sequenceWidth > d.width || sequenceHeight > d.height);
+            bool deeper = known && !grows && !d.dpbShort
+                && sequenceDpb > h264DpbFrames(d.level ? d.level : h264DefaultLevel(d.width, d.height), d.width, d.height);
+            if (grows || deeper) {
                 d.formatChanges++;
-                growDecoder(d, sequenceWidth, sequenceHeight, au.epoch);
+                growDecoder(d, sequenceWidth, sequenceHeight, sequenceDpb, au.epoch);
                 if (!d.hw) {
                     sendPicture(d, au.key, au.epoch, 3, nullptr);
                     return;
@@ -1910,12 +1961,12 @@ static uint32_t openHardware(const std::shared_ptr<Decoder>& d, const ps5wk_vide
     // Another decoder may still be closing (switching videos): wait for it
     // rather than fall back to software.
     for (int attempt = 0; attempt < 30; attempt++) {
-        hw = backend->open(codec, profile, depth, openWidth, openHeight, &frameBytes, &frameAlign, error, sizeof error);
+        hw = backend->open(codec, profile, depth, 0, openWidth, openHeight, &frameBytes, &frameAlign, error, sizeof error);
         if (!hw && codec == PS5WK_VCODEC_H264 && openWidth * openHeight < 1920 * 1088) {
             DLOG("decoder for pid %d: H.264 at %dx%d refused (%s); opening at 1920x1088", d->pid, openWidth, openHeight, error);
             openWidth = std::max(openWidth, 1920);
             openHeight = std::max(openHeight, 1088);
-            hw = backend->open(codec, profile, depth, openWidth, openHeight, &frameBytes, &frameAlign, error, sizeof error);
+            hw = backend->open(codec, profile, depth, 0, openWidth, openHeight, &frameBytes, &frameAlign, error, sizeof error);
         }
         if (hw || !openDecoders())
             break;
@@ -1982,6 +2033,8 @@ static uint32_t openHardware(const std::shared_ptr<Decoder>& d, const ps5wk_vide
     d->bitDepth = depth;
     d->width = openWidth;
     d->height = openHeight;
+    d->level = 0;
+    d->dpbShort = false;
     d->frameBytes = frameBytes;
     d->frameAlign = frameAlign;
     d->needKeyframe = true;
@@ -2040,15 +2093,40 @@ static bool readFully(int fd, void* buffer, size_t size)
 // the WebProcess still names are then not found, as after a close), and one of 1920x1088, or the
 // new size if bigger, is opened under the decoder budget. If that fails, the stream gets no more
 // pictures (processAU answers every AU with an error), as a refused DOPEN would leave it.
-static void growDecoder(Decoder& d, int width, int height, uint32_t epoch)
+// A sequence that fits the size but needs a deeper DPB (dpbFrames) than the decoder's level
+// holds reopens it at its size, at the lowest level that holds them (h264LevelForDpb); if
+// Videodec2 refuses that level, at the size's own level again (no worse than before).
+static void growDecoder(Decoder& d, int width, int height, unsigned dpbFrames, uint32_t epoch)
 {
     const int oldWidth = d.width, oldHeight = d.height;
+    const unsigned oldLevel = d.level ? d.level : h264DefaultLevel(oldWidth, oldHeight);
+    const bool grows = width > oldWidth || height > oldHeight;
     drain(d, epoch);
-    int openWidth = (width + 15) & ~15, openHeight = (height + 15) & ~15;
-    if (openWidth * openHeight <= 1920 * 1088) {
-        openWidth = std::max(openWidth, 1920);
-        openHeight = std::max(openHeight, 1088);
+    int openWidth = oldWidth, openHeight = oldHeight;
+    if (grows) {
+        openWidth = (width + 15) & ~15;
+        openHeight = (height + 15) & ~15;
+        if (openWidth * openHeight <= 1920 * 1088) {
+            openWidth = std::max(openWidth, 1920);
+            openHeight = std::max(openHeight, 1088);
+        }
     }
+    const unsigned sizeLevel = h264DefaultLevel(openWidth, openHeight);
+    unsigned level = 0; // the size's own
+    if (dpbFrames > h264DpbFrames(sizeLevel, openWidth, openHeight)) {
+        level = h264LevelForDpb(dpbFrames, openWidth, openHeight, sizeLevel);
+        if (!level) {
+            d.dpbShort = true;
+            DLOG("decoder %u: the stream keeps %u frames, more than any level holds at %dx%d; opened at level %u.%u (%u frames)",
+                d.id, dpbFrames, openWidth, openHeight, sizeLevel / 10, sizeLevel % 10, h264DpbFrames(sizeLevel, openWidth, openHeight));
+        }
+    }
+    char reason[160];
+    if (grows)
+        snprintf(reason, sizeof reason, "%dx%d doesn't fit the decoder (%dx%d)", width, height, oldWidth, oldHeight);
+    else
+        snprintf(reason, sizeof reason, "%u reference/reorder frames don't fit the decoder's DPB (%u at level %u.%u, %dx%d)", dpbFrames,
+            h264DpbFrames(oldLevel, oldWidth, oldHeight), oldLevel / 10, oldLevel % 10, oldWidth, oldHeight);
     std::vector<Slot> oldSlots;
     g_mutex_lock(&d.lock);
     oldSlots = std::move(d.slots);
@@ -2065,18 +2143,29 @@ static void growDecoder(Decoder& d, int width, int height, uint32_t epoch)
 
     BudgetLimits limits = readBudgetLimits();
     Cost cost = estimateCost(d.codec, d.bitDepth, openWidth, openHeight);
+    // A deeper DPB: the extra reference pictures in direct memory (NV12, 8-bit).
+    if (level)
+        cost.directMB += (h264DpbFrames(level, openWidth, openHeight) - h264DpbFrames(sizeLevel, openWidth, openHeight)) * 1.5
+            * openWidth * openHeight / 1048576.0;
     char why[240] = "";
     if (!admit(d, limits, cost, why, sizeof why)) {
         d.hw = nullptr;
-        DLOG("decoder %u: %dx%d doesn't fit the decoder (%dx%d), and %dx%d is over the decoder budget after %d ms: %s; no more pictures from this stream",
-            d.id, width, height, oldWidth, oldHeight, openWidth, openHeight, limits.waitMS, why);
+        DLOG("decoder %u: %s, and %dx%d is over the decoder budget after %d ms: %s; no more pictures from this stream",
+            d.id, reason, openWidth, openHeight, limits.waitMS, why);
         return;
     }
     char error[200] = "";
     size_t frameBytes = 0, frameAlign = 0;
     int64_t start = nowUS();
     g_mutex_lock(&openLock);
-    void* hw = backend->open(d.codec, d.profile, d.bitDepth, openWidth, openHeight, &frameBytes, &frameAlign, error, sizeof error);
+    void* hw = backend->open(d.codec, d.profile, d.bitDepth, level, openWidth, openHeight, &frameBytes, &frameAlign, error, sizeof error);
+    if (!hw && level) {
+        DLOG("decoder %u: H.264 %dx%d at level %u.%u refused (%s); opening at level %u.%u", d.id, openWidth, openHeight, level / 10,
+            level % 10, error, sizeLevel / 10, sizeLevel % 10);
+        level = 0;
+        d.dpbShort = true;
+        hw = backend->open(d.codec, d.profile, d.bitDepth, 0, openWidth, openHeight, &frameBytes, &frameAlign, error, sizeof error);
+    }
     g_mutex_unlock(&openLock);
     std::vector<Slot> slots;
     if (hw) {
@@ -2103,8 +2192,8 @@ static void growDecoder(Decoder& d, int width, int height, uint32_t epoch)
     if (!hw) {
         d.hw = nullptr;
         settleBudget(d, nullptr);
-        DLOG("decoder %u: %dx%d doesn't fit the decoder (%dx%d), and opening %dx%d failed (%s); no more pictures from this stream",
-            d.id, width, height, oldWidth, oldHeight, openWidth, openHeight, error);
+        DLOG("decoder %u: %s, and opening %dx%d failed (%s); no more pictures from this stream", d.id, reason, openWidth, openHeight,
+            error);
         return;
     }
     size_t slotBytes = 0;
@@ -2119,15 +2208,17 @@ static void growDecoder(Decoder& d, int width, int height, uint32_t epoch)
     d.hw = hw;
     d.width = openWidth;
     d.height = openHeight;
+    d.level = level;
     d.frameBytes = frameBytes;
     d.frameAlign = frameAlign;
     d.needKeyframe = true;
     d.hwStuck = false;
     d.errorRun = 0;
     d.ausSinceReset = d.picturesSinceReset = 0;
-    DLOG("decoder %u: %dx%d doesn't fit the decoder (%dx%d): reopened at %dx%d in %.0f ms (%zu output buffers of %.1f MB); %s",
-        d.id, width, height, oldWidth, oldHeight, openWidth, openHeight, (nowUS() - start) / 1000.0, d.slots.size(),
-        (frameBytes + frameAlign) / 1048576.0, budgetSummary().c_str());
+    const unsigned openLevel = level ? level : sizeLevel;
+    DLOG("decoder %u: %s: reopened at %dx%d, level %u.%u (DPB %u frames), in %.0f ms (%zu output buffers of %.1f MB); %s", d.id, reason,
+        openWidth, openHeight, openLevel / 10, openLevel % 10, h264DpbFrames(openLevel, openWidth, openHeight), (nowUS() - start) / 1000.0,
+        d.slots.size(), (frameBytes + frameAlign) / 1048576.0, budgetSummary().c_str());
 }
 
 void serve(int fd, int pid, int streamID)
@@ -2301,7 +2392,7 @@ struct FakeDecoder {
     bool stuck { false }; // as Videodec2's sticky errors: every call fails until a reset
 };
 
-void* fakeOpen(unsigned, unsigned, unsigned, int, int, size_t* frameBytes, size_t* frameAlign, char*, size_t)
+void* fakeOpen(unsigned, unsigned, unsigned, unsigned, int, int, size_t* frameBytes, size_t* frameAlign, char*, size_t)
 {
     *frameBytes = 64 * 1024;
     *frameAlign = 4096;

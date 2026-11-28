@@ -3001,6 +3001,30 @@ makes the sticky `0x811d0300` happen), `norecover` (the old behaviour),
 backend fails with `0x811d0304` from call n until a reset under
 `PS5WK_FAKE_VDEC_STICKY=<n>` (ps5wk-shot).
 
+**H.264 with more reference frames than level 4.1 holds (miruro.tv, found
+and fixed 2026-11-28).** The site's player (MSE, fMP4) sends 1080p H.264
+High level 5.0 with 10 reference frames (`max_dec_frame_buffering` 10).
+Videodec2 sizes its DPB from the level it is opened with. `vdec2_open`
+picks that level from the size alone, 4.1 up to 1080p, which holds 4 frames
+at 1920x1088. Every AU failed from the first IDR on (`0x811d0302` at the
+keyframe, then `0x811d0303`), the reset at each keyframe changed nothing,
+and no picture ever came: the player sat on a black frame. **Now** the
+backend's `open` takes a level (0 = from the size), and `processAU` checks
+each keyframe's SPS: when `max(max_num_ref_frames, max_dec_frame_buffering)`
+is more than the open level's DPB at the decoder's size, `growDecoder`
+reopens the decoder at its size at the lowest level that holds them (here
+5.0, 13 frames). If Videodec2 refuses that level, the decoder is opened at
+the size's own level again. If no level holds the frames, it isn't tried
+again until the next DOPEN. The log says
+`decoder N: 10 reference/reorder frames don't fit the decoder's DPB (4 at
+level 4.1, 1920x1088): reopened at 1920x1088, level 5.0 (DPB 13 frames)`.
+Level 5.0 costs more: 41.8 MB flexible and 127.5 MB direct for the decoder,
+against 23.7 and 70.2 MB at 4.1. Streams whose SPS fits level 4.1 (most of
+them) are opened as before. Checked in the title 2026-11-28:
+`refs10-1080p-h264.mp4` (make-media.sh, the same SPS) gave 480 pictures of
+480 AUs, 0 errors, 0 dropped. The miruro.tv episode played, and the
+player's 854x480 variant fitted the reopened decoder.
+
 ## View in VR (Milestone 2 step 3, 2026-10-28)
 
 The `<video>` playing in the page goes into the PS VR2 headset; the page
