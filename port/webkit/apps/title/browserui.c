@@ -2868,6 +2868,14 @@ static gboolean onDecidePolicy(WebKitWebView* view, WebKitPolicyDecision* decisi
             g_idle_add(loadStartPage, g_object_ref(view));
             return TRUE;
         }
+        /* A magnet link: "Add this torrent?" over Downloads (downloads.c,
+         * torrents.c), never a load. A tab opened only for it goes. */
+        if (uri && ps5wk_downloads_magnet(uri)) {
+            webkit_policy_decision_ignore(decision);
+            if (tabs->len > 1 && viewIsEmpty(view) && tabForView(view))
+                g_idle_add(closeEmptyDownloadTab, view);
+            return TRUE;
+        }
     }
     if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
         if (!ps5wk_downloads_response_policy(view, WEBKIT_RESPONSE_POLICY_DECISION(decision)))

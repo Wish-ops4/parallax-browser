@@ -1,7 +1,10 @@
 # BitTorrent in the download manager: plan
 
 Status: phases 0 and 1 done (2026-11-29): the daemon is built and tested on
-the Mac and the console (results below). Phase 2 not started.
+the Mac and the console. Phase 2's first pass works on the console: a
+`.torrent` from a page to an installed app, and a magnet link, each going
+on with the browser closed (results below). Left in phase 2: the checks
+listed under "Not checked on the console yet", and the log watch.
 
 ## Goal
 
@@ -388,6 +391,96 @@ Each phase ends with a check on the console. Times are rough.
   heap, threads, fds) in `torrent.log` stay level over long runs with
   torrents downloading and seeding. This takes the place of phase 1's
   24-hour run.
+
+**Results so far (2026-11-29):**
+
+- **What there is:**
+  - `apps/common/ps5torrent.c` is the client for the daemon's API: plain C
+    and POSIX, tested on the Mac (`test/torrent/client-test.c`, run by
+    `torrent-test.sh`). It reads `port` and `token`, and checks that
+    `/api/status` is the daemon's before the token goes to that port.
+  - `apps/title/torrents.c` is the browser's side. One worker thread does
+    all the talking. It asks for the list every second while a torrent
+    downloads or its rows are on screen, otherwise every 5 s. While the
+    daemon isn't running it reads `torrents.json` when that changes. It
+    starts the daemon through wpe-ps5's `run_task_elf` (task `torrent`).
+    Five seconds after the browser opens, unfinished torrents in
+    `torrents.json` start it too. A copy that answers an add with 503
+    (ending) is waited out, then a new one is started.
+  - In `downloads.c`:
+    - Torrent rows sit in the list with the downloads, newest first. Magnet
+      links waiting for an answer come first.
+    - X pauses or resumes. Square cancels, and the second press deletes the
+      files. R2 opens the details. A complete torrent's dialog offers
+      Unpack and install, Unpack, Install (packages; an image leaves the
+      list first, as installing moves it), Stop seeding or Seed again, Show
+      in Files, Details, Remove from the list (the files stay) and Delete
+      the files.
+    - A finished `.torrent` download goes to the daemon, its files into the
+      download's folder, and its row gives way to the torrent's. A response
+      that is `application/x-bittorrent`, or whose path ends in `.torrent`,
+      is saved as a download.
+    - The torrents' files count as in use for Files.
+    - The toolbar ring counts torrents that are downloading.
+  - In `browserui.c`'s decide-policy, a `magnet:` navigation never loads:
+    "Add this torrent?" opens over Downloads with the folder choices of a
+    download. At most 8 links wait at once.
+  - `package.sh` puts `parallax-torrent.elf` (stripped) in the title folder,
+    building it when its sources changed.
+  - Licences: libtorrent and Boost are in THIRD-PARTY-NOTICES.md.
+- **Daemon changes:**
+  - Each row has `files` and `path` (the one file, or the torrent's
+    folder): what the jobs get. They need `query_torrent_file`.
+  - Started by the browser, it reads the launch line on stdin. Its echo
+    then has no `[torrent]` of its own, as the relay adds one.
+  - Started while the last copy is ending (port file gone, lock held), it
+    waits up to 30 s for the lock instead of exiting.
+- **Mac:** 79 checks, adding the client, the row fields and the lock
+  wait. A race in the old magnet test (the leech could end itself first)
+  is fixed.
+- **Console** (13.60; `test/torrent/serve-e2e.py` serves the page, a
+  web-seeded `.torrent` of a spike title, PPSA99009 with 8 MB of padding,
+  and a magnet link to a seeder on the Mac):
+  - **The `.torrent` link:** the folder dialog, then "Starting the torrent
+    service". The daemon answered in 0.5 s and the download's row became
+    the torrent's.
+  - It finished from the web seed (10.3 MB). The browser was then closed
+    and opened again, and it found the daemon running with its torrent.
+  - **Unpack and install** from the torrent's dialog: unpacked, moved to
+    `/data/homebrew/PPSA99009` and handed to ShadowMountPlus, which
+    registered it. The torrent kept seeding `app.zip`. Uninstalled
+    afterwards.
+  - **The magnet link:** a page's link opened "Add this torrent?". The
+    metadata came from the Mac peer in 1 s. The browser was closed at
+    about 40% and opened again. The download finished meanwhile (3.1 MB),
+    and both files match the seeder's (SHA-256).
+  - **Square** on a torrent that was still downloading removed it and its
+    files.
+- **Found on the console:**
+  - `access()` in a PS5 title says no for files that are there
+    (`titlesys.c`): the first try said the daemon wasn't in the build. The
+    title and the client check with `open()`.
+  - libtorrent's SSRF mitigation refuses a web seed on a LAN address with
+    a query string. That was the test's URL; `serve.py --real-rate` paces
+    without one.
+  - The daemon's lines reach the browser's log only while the browser that
+    started it runs (its stdout is that elfldr connection). `torrent.log`
+    has everything.
+- **Not checked on the console yet:**
+  - The daemon started at browser open because of unfinished torrents in
+    `torrents.json`. Each time, the daemon was still running.
+  - The 503 while it ends.
+  - Stop seeding, Seed again, and Square on a complete torrent.
+  - The details card.
+  - A `.torrent` with the "ask where" setting off.
+- **Left for phase 3:**
+  - The Torrents setting (`ps5wk_torrents_enabled()` is always on for
+    now).
+  - The `/dlm` page.
+  - `/api/quit` when keeping torrents running is off.
+- **For phase 5:** the `debug-lan` file works in a release build too (still
+  with the token). Make it a development build's only, or drop it once the
+  LAN page is there.
 
 ### 3. The download manager page and settings (a few days)
 

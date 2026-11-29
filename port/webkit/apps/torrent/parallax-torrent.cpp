@@ -74,6 +74,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -106,7 +107,33 @@ bool gDebugLan = false; /* the debug-lan file: the API on every address */
 
 FILE* gLog;
 bool gEcho = true;
+bool gEchoTag = true; /* "[torrent] " on stdout; not when the browser started it */
 const long kLogMax = 2 * 1024 * 1024;
+
+/* Started by the browser (wpe-ps5's run_task_elf): elfldr's socket is
+ * stdin too, and the line "PS5WK-LAUNCH <version> <task> 0 <argument>"
+ * follows the ELF on it. Read before the first output; the browser's
+ * relay puts its own "[<task>]" in front of each line then. */
+void readLaunchHeader()
+{
+    struct stat st;
+    if (fstat(0, &st) != 0 || !S_ISSOCK(st.st_mode))
+        return;
+    pollfd p { 0, POLLIN, 0 };
+    if (poll(&p, 1, 300) != 1)
+        return;
+    char line[512];
+    size_t n = 0;
+    while (n + 1 < sizeof line) {
+        ssize_t got = recv(0, line + n, 1, MSG_DONTWAIT);
+        if (got != 1 || line[n] == '\n')
+            break;
+        n++;
+    }
+    line[n] = 0;
+    if (!strncmp(line, "PS5WK-LAUNCH ", 13))
+        gEchoTag = false;
+}
 
 void openLog()
 {
@@ -142,8 +169,9 @@ void say(const char* fmt, ...)
     }
     if (gEcho) {
         /* stdout is elfldr's socket on the PS5: never block on it, and stop
-         * once the sender has gone. Anything else (the Mac): write(). */
-        std::string line = std::string("[torrent] ") + msg + "\n";
+         * once the sender has gone. Anything else (the Mac): write(). The
+         * browser's relay tags the lines itself (gEchoTag off). */
+        std::string line = std::string(gEchoTag ? "[torrent] " : "") + msg + "\n";
         ssize_t n = send(1, line.data(), line.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
         if (n < 0 && errno == ENOTSOCK)
             n = write(1, line.data(), line.size());
@@ -640,8 +668,10 @@ private:
     }
     std::vector<lt::torrent_status> statuses() const
     {
+        /* query_torrent_file: a weak pointer to the torrent's metadata (no
+         * copy), for the file count, the path and the file in an error. */
         return m_session->get_torrent_status([](const lt::torrent_status&) { return true; },
-            lt::torrent_handle::query_name | lt::torrent_handle::query_save_path);
+            lt::torrent_handle::query_name | lt::torrent_handle::query_save_path | lt::torrent_handle::query_torrent_file);
     }
     Json rowFor(const lt::torrent_status& st, const std::string& id) const;
     Json torrentList() const;
@@ -806,6 +836,25 @@ Json Daemon::rowFor(const lt::torrent_status& st, const std::string& id) const
         }
     }
     double ratio = done > 0 ? double(st.all_time_upload) / double(done) : 0;
+    /* What the browser hands to its jobs: the one file, or the torrent's
+     * folder (its files' first path component). "" until the metadata. */
+    int files = 0;
+    std::string path;
+    if (st.has_metadata) {
+        if (auto ti = st.torrent_file.lock()) {
+            const lt::file_storage& fs = ti->files();
+            files = fs.num_files();
+            if (files > 0) {
+                std::string first = fs.file_path(lt::file_index_t(0));
+                if (files > 1) {
+                    size_t slash = first.find('/');
+                    first = slash == std::string::npos ? std::string() : first.substr(0, slash);
+                }
+                if (!first.empty())
+                    path = st.save_path + (st.save_path.empty() || st.save_path.back() != '/' ? "/" : "") + first;
+            }
+        }
+    }
     return Json::object()
         .set("id", id)
         .set("name", st.name.empty() ? id : st.name)
@@ -819,6 +868,8 @@ Json Daemon::rowFor(const lt::torrent_status& st, const std::string& id) const
         .set("seeds", st.num_seeds)
         .set("eta", eta)
         .set("save_path", st.save_path)
+        .set("files", files)
+        .set("path", path)
         .set("error", error)
         .set("ratio", std::round(ratio * 1000) / 1000)
         .set("uploaded", (long long)st.all_time_upload)
@@ -1498,6 +1549,7 @@ int main(int argc, char** argv)
     signal(SIGTERM, onSignal);
     signal(SIGINT, onSignal);
     umask(0);
+    readLaunchHeader();
     if (!makeDirs(gDir) || !makeDir(gDir + "/resume")) {
         fprintf(stderr, "parallax-torrent: can't make %s\n", gDir.c_str());
         return 1;
@@ -1507,7 +1559,19 @@ int main(int argc, char** argv)
     gDebugLan = access((gDir + "/debug-lan").c_str(), F_OK) == 0;
 
     int lock = open((gDir + "/torrent.lock").c_str(), O_RDWR | O_CREAT, 0666);
-    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
+    /* The browser starts a copy when the last one is ending (its port file
+     * gone, its resume data still being saved, up to 20 s): that one waits
+     * for the lock. A copy that keeps running answers its API, and the
+     * browser doesn't start another then. */
+    bool locked = lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0;
+    if (!locked && lock >= 0 && access((gDir + "/port").c_str(), F_OK) != 0) {
+        say("waiting for the copy that is ending (torrent.lock)");
+        for (int i = 0; i < 60 && !locked && !gSignal; i++) {
+            usleep(500 * 1000);
+            locked = flock(lock, LOCK_EX | LOCK_NB) == 0;
+        }
+    }
+    if (!locked) {
         say("another copy is running (torrent.lock): exiting");
         return 1;
     }

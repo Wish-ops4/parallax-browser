@@ -31,9 +31,14 @@ void ps5wk_downloads_watch_session(WebKitNetworkSession* session);
  * frame, a link with a download attribute). */
 gboolean ps5wk_downloads_response_policy(WebKitWebView* view, WebKitResponsePolicyDecision* decision);
 
-/* The menu's Downloads list: the downloads (newest first), then the jobs
- * on files from Files, then unfinished downloads found in the download
- * folders that the list lost. */
+/* A magnet: address a page opened (browserui.c's decide-policy): TRUE when
+ * it was one. "Add this torrent?" opens over Downloads (torrents.c). */
+gboolean ps5wk_downloads_magnet(const char* uri);
+
+/* The menu's Downloads list: magnet links waiting for "Add this torrent?",
+ * then the downloads and the torrents together (newest first), then the
+ * jobs on files from Files, then unfinished downloads found in the
+ * download folders that the list lost. */
 unsigned ps5wk_downloads_count(void);
 void ps5wk_downloads_row(unsigned index, BUIRow* row);
 /* A download finished in the last few seconds (its notice says Options

@@ -119,7 +119,7 @@ class Daemon:
             json.dump(base, f)
         self.peer_port = base["peer_port"]
 
-    def start(self):
+    def launch(self):
         self.stop(signal.SIGKILL)  # never two of them, whatever failed before
         try:
             os.unlink(os.path.join(self.dir, "port"))
@@ -128,7 +128,13 @@ class Daemon:
         self.out = open(os.path.join(WORK, self.name + ".out"), "a")
         self.proc = subprocess.Popen([BIN, "--dir", self.dir, "--idle", str(self.idle)] + DEBUG,
                                      stdout=self.out, stderr=subprocess.STDOUT)
-        port = wait_for(f"{self.name}'s port file", lambda: open(os.path.join(self.dir, "port")).read().strip(), 10)
+        return self
+
+    def start(self):
+        return self.launch().ready()
+
+    def ready(self, timeout=10):
+        port = wait_for(f"{self.name}'s port file", lambda: open(os.path.join(self.dir, "port")).read().strip(), timeout)
         if not port:
             raise SystemExit(f"{self.name} didn't start:\n{self.log()}")
         self.port = int(port)
@@ -219,6 +225,7 @@ def main():
         ending(leech, ih)
         magnet(seeder, leech, ih, want)
         seeder_checks(seeder, ih)
+        client(seeder, ih)
     finally:
         for d in (leech, seeder):
             d.stop(signal.SIGKILL)
@@ -379,6 +386,13 @@ def ending(leech, ih):
 
 def magnet(seeder, leech, ih, want):
     leech.start()
+    # Seeding back on (ending() turned it off), so it stays up once the files
+    # are in. It has nothing to do until the add: checked straight away.
+    other = subprocess.run([BIN, "--dir", leech.dir], capture_output=True, timeout=10)
+    check("a second copy on the same folder won't start",
+          other.returncode == 1 and "another copy" in leech.log().splitlines()[-1], other.returncode)
+    status, j, _ = leech.post("/api/settings", {"seed": True})
+    check("seeding on again", status == 200 and j["seed"] is True, j)
     link = f"magnet:?xt=urn:btih:{ih}&dn=set&x.pe=127.0.0.1:{seeder.peer_port}"
     dl2 = os.path.join(leech.dir, "dl2")
     status, j, _ = leech.post("/api/add", {"magnet": link, "save_path": dl2})
@@ -387,13 +401,78 @@ def magnet(seeder, leech, ih, want):
     r = leech.wait_state(ih, "seeding", 40)
     check("the magnet link: metadata from the peer, then the files", r is not None and r["name"] == "set", r)
     check("the same files", tree_hashes(os.path.join(dl2, "set")) == want)
+    check("its row: the file count and the folder the jobs get",
+          r is not None and r.get("files") == 2 and r.get("path") == os.path.join(dl2, "set"), r)
 
-    other = subprocess.run([BIN, "--dir", leech.dir], capture_output=True, timeout=10)
-    check("a second copy on the same folder won't start",
-          other.returncode == 1 and "another copy" in leech.log().splitlines()[-1], other.returncode)
     status, j, _ = leech.post("/api/quit")
     code = leech.wait_exit(15)
     check("/api/quit", status == 200 and code == 0 and "asked to" in leech.log(), code)
+
+    # The browser starts a copy while the last one is still ending (its port
+    # file gone, the lock still held): the new one waits for the lock.
+    import fcntl
+    with open(os.path.join(leech.dir, "torrent.lock"), "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        leech.launch()
+        waited = wait_for("it waits for the lock", lambda: "waiting for the copy that is ending" in leech.log(), 5)
+        time.sleep(1.5)
+        check("a copy started while the last one ends: waits for the lock",
+              waited and leech.alive() and not os.path.exists(os.path.join(leech.dir, "port")))
+    leech.ready()
+    check("... and starts once the lock is free", leech.alive())
+    status, j, _ = leech.post("/api/quit")
+    code = leech.wait_exit(15)
+    check("/api/quit again", status == 200 and code == 0, code)
+
+
+def client(seeder, ih):
+    """The browser's client (apps/common/ps5torrent.c, client-test.c)."""
+    tool = os.path.join(WORK, "client-test")
+
+    def run(folder, *args):
+        out = subprocess.run([tool, folder, *args], capture_output=True, text=True, timeout=20).stdout
+        return out.splitlines()
+
+    lines = run(seeder.dir, "connect")
+    check("client: connects to the daemon", lines == [f"connect: ok {seeder.port}"], lines)
+    lines = run(seeder.dir, "GET", "/api/torrents")
+    rows = json.loads("\n".join(lines[2:]))["torrents"] if len(lines) > 2 and lines[1] == "status 200" else None
+    check("client: the list, with the token", rows is not None and [r["id"] for r in rows] == [ih], lines[:2])
+    check("client: JSON strings escaped", not any(l.startswith("json_string") for l in lines), lines[-1:])
+    lines = run(seeder.dir, "POST", "/api/add", '{"magnet":"not one"}')
+    check("client: a refused add says why", lines[1:2] == ["status 400"] and "error" in "".join(lines[2:]), lines)
+
+    empty = os.path.join(WORK, "client-none")
+    os.makedirs(empty, exist_ok=True)
+    check("client: no port file: not running", run(empty, "connect") == ["connect: not running"])
+    # A port file pointing at something else: never sent the token.
+    other = os.path.join(WORK, "client-other")
+    os.makedirs(other, exist_ok=True)
+    open(os.path.join(other, "token"), "w").write("a" * 32 + "\n")
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    open(os.path.join(other, "port"), "w").write(f"{srv.getsockname()[1]}\n")
+    got = []
+
+    def answer():
+        for _ in range(2):
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            got.append(c.recv(65536).decode("latin-1"))
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\n{\"app\":\"else\"}")
+            c.close()
+
+    t = threading.Thread(target=answer, daemon=True)
+    t.start()
+    lines = run(other, "connect")
+    srv.close()
+    check("client: another program on the port: refused", lines == ["connect: another program has its port"], lines)
+    check("client: ... and it never got the token", len(got) == 1 and "x-ps5wk-token" not in got[0].lower(), got)
+    open(os.path.join(other, "port"), "w").write(f"{free_port()}\n")
+    check("client: a stale port file: nothing answers", run(other, "connect") == ["connect: nothing answers on its port"])
 
 
 def seeder_checks(seeder, ih):

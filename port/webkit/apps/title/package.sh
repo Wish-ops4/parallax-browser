@@ -257,6 +257,15 @@ prospero-strip -o "$app/ps5wk-child.elf" "$CHILD"
 # build (a log host), without for a release.
 make -s -B -C "$HERE/../relaunch" UPDATE_TESTING="$([[ -n ${PS5WK_LOG_HOST:-} ]] && echo 1 || echo 0)" >/dev/null
 prospero-strip -o "$app/ps5wk-relaunch.elf" "$HERE/../relaunch/ps5wk-relaunch.elf"
+# The torrent daemon (apps/torrent, TORRENT-PLAN.md): the title sends it to
+# elfldr when there are torrents (torrents.c), and it outlives the title.
+# Built by port/webkit/build.sh torrent (libtorrent: port/deps/build.sh
+# torrent), again here when its sources are newer than the ELF.
+TORRENT_ELF="$WK/build-torrent/parallax-torrent.elf"
+if [[ ! -f $TORRENT_ELF ]] || [[ -n $(find "$PORT/apps/torrent" -newer "$TORRENT_ELF" -type f) ]]; then
+    "$PORT/build.sh" torrent >/dev/null
+fi
+prospero-strip -o "$app/parallax-torrent.elf" "$TORRENT_ELF"
 # The ad blocker (port/webkit/ADBLOCK.md): uBO Lite's rules converted for
 # WebKit (tools/ubol-convert.js, pinned release; generated, never committed)
 # and the converter the title runs for on-console updates (/app0/adblock).

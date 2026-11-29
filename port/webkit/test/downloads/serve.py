@@ -39,7 +39,8 @@ GET /version?v=N                     the files change (ETag, Last-Modified
     and content): a resume with the old validator gets a 200
 GET /real/<name>?options              a real file from --root (by its name
     only), with the options above that don't change the bytes (noranges,
-    cookie, attach, rate, maxconn); for the archive peek (peek-test.sh)
+    cookie, attach, rate, maxconn); for the archive peek (peek-test.sh).
+    --real-rate KB: totalrate=KB without a query (a torrent's web seed)
 GET /stats[?reset=1]                 JSON per path: requests, bytes sent,
     busy answers (maxconn); reset=1 clears the counts
 GET /page                            links for every case
@@ -162,6 +163,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def handle_get(self, head):
         u = urllib.parse.urlsplit(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
+        if u.path.startswith("/real/") and state.get("real_rate") and "totalrate" not in q and not u.path.endswith((".html", ".torrent")):
+            q["totalrate"] = str(state["real_rate"])
         parts = [p for p in u.path.split("/") if p]
         self.log_message("%s %s Range=%s If-Range=%s UA=%.40s", self.command, self.path, self.headers.get("Range"),
                          self.headers.get("If-Range"), self.headers.get("User-Agent"))
@@ -355,8 +358,12 @@ def main():
     ap.add_argument("--sha", type=int, help="print the SHA-256 of a file of this size and exit")
     ap.add_argument("--version", type=int, default=1)
     ap.add_argument("--root", help="the folder /real/<name> serves")
+    ap.add_argument("--real-rate", type=float, default=0,
+                    help="KiB/s for /real/ answers without totalrate= (all together): a torrent's web seed, which "
+                         "libtorrent won't use on a LAN address with a query string (its SSRF mitigation)")
     a = ap.parse_args()
     state["root"] = a.root
+    state["real_rate"] = a.real_rate
     if a.sha is not None:
         print(sha(a.sha, a.version))
         return
