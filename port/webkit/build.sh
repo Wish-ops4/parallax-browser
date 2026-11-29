@@ -12,6 +12,7 @@
 #   port/webkit/build.sh build           # ninja (all WebKit targets we need)
 #   port/webkit/build.sh export-patches  # clone commits -> port/webkit/patches
 #   port/webkit/build.sh status          # disk use, deps found
+#   port/webkit/build.sh torrent         # parallax-torrent.elf (apps/torrent)
 #
 # Layout (the default is WEBGL=1: src-webgl + build-webgl, the tree the
 # browser ships from, with WebGL and every patch; WEBGL=0 selects the older
@@ -350,6 +351,43 @@ step_build() {
     return "$rc"
 }
 
+# ------------------------------------------------------------------ torrent
+# The torrent daemon, parallax-torrent.elf (apps/torrent; TORRENT-PLAN.md):
+# a payload of its own, without WebKit. libtorrent and the Boost headers
+# come from port/deps (build.sh torrent). Our libc++/libc++abi/libunwind
+# are linked ahead of the system's libraries: a __cxa_throw from
+# libSceLibcInternal can't unwind this ELF's code (the check below).
+# Output: toolchain/wpe-webkit/build-torrent/parallax-torrent.elf.
+step_torrent() {
+    local out="$WK/build-torrent" src="$HERE/apps/torrent"
+    log "parallax-torrent.elf"
+    mkdir -p "$out"
+    [ -f "$SYSROOT/lib/libtorrent-rasterbar.a" ] || { echo "no libtorrent in the sysroot: port/deps/build.sh torrent" >&2; return 1; }
+    ( . "$PS5_PAYLOAD_SDK/toolchain/prospero.sh"
+      local cflags
+      cflags="$("$PKGCONFIG" --cflags libtorrent-rasterbar)"
+      local f objs=()
+      for f in parallax-torrent http; do
+          prospero-clang++ -std=c++17 -O2 -g0 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+              -nostdinc++ -isystem "$LIBCXX/include/c++/v1" $cflags \
+              -c "$src/$f.cpp" -o "$out/$f.o" || exit 1
+          objs+=("$out/$f.o")
+      done
+      prospero-clang++ -nostdlib++ -Wl,--gc-sections -o "$out/parallax-torrent.elf" "${objs[@]}" \
+          -L"$SYSROOT/lib" -ltorrent-rasterbar -lssl -lcrypto \
+          -lps5compat -Wl,--wrap=readlink,--wrap=eaccess,--wrap=faccessat,--wrap=link,--wrap=symlink,--wrap=ppoll,--wrap=openat,--wrap=fstatat,--wrap=unlinkat,--wrap=utimensat \
+          "$LIBCXX/lib/libc++.a" "$LIBCXX/lib/libc++abi.a" "$LIBCXX/lib/libunwind.a" -pthread ) || return 1
+    # The C++ runtime must be ours, not imported from the system.
+    local imports
+    imports="$("$PS5_PAYLOAD_SDK/bin/prospero-nm" -D --undefined-only "$out/parallax-torrent.elf")" ||
+        { echo "nm failed on parallax-torrent.elf" >&2; return 1; }
+    if grep -E ' (__cxa_throw|__cxa_begin_catch|_Unwind_RaiseException|__gxx_personality_v0)$' <<<"$imports"; then
+        echo "parallax-torrent.elf imports the C++ runtime from the system (above): exceptions would crash" >&2
+        return 1
+    fi
+    ls -l "$out/parallax-torrent.elf"
+}
+
 step_status() {
     df -h "$ROOT" | tail -1
     du -sh "$SRC" "$BLD" 2>/dev/null || true
@@ -366,6 +404,7 @@ for s in "${STEPS[@]}"; do
         configure) step_configure ;;
         build) step_build ;;
         status) step_status ;;
+        torrent) step_torrent ;;
         *) echo "unknown step: $s" >&2; exit 2 ;;
     esac
 done

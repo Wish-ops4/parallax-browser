@@ -1113,6 +1113,55 @@ step_libarchive() {
     fix_sysroot; cleanup libarchive
 }
 
+step_boost() {
+    log "Boost 1.84.0 headers (libtorrent; nothing of Boost is built)"
+    fetch https://archives.boost.io/release/1.84.0/source/boost_1_84_0.tar.bz2 \
+        cc4b893acf645c9d4b698e9a0f08ca8846aa5d6c68275c14c3e7949c24109454
+    # Only boost/ (the headers): into a fresh directory, then over the
+    # sysroot's include/boost.
+    local t="$W/src/boost"
+    rm -rf "$t"; mkdir -p "$t"
+    tar -xjf "$FETCHED" -C "$t" --strip-components=1 boost_1_84_0/boost boost_1_84_0/LICENSE_1_0.txt
+    [ -f "$t/boost/version.hpp" ] || die "boost: no boost/version.hpp in the archive"
+    rm -rf "$SYSROOT/include/boost"
+    mkdir -p "$SYSROOT/include" "$SYSROOT/share/licenses/boost"
+    mv "$t/boost" "$SYSROOT/include/boost"
+    mv "$t/LICENSE_1_0.txt" "$SYSROOT/share/licenses/boost/"
+    cleanup boost
+}
+
+# libtorrent-rasterbar for the torrent daemon (apps/torrent, TORRENT-PLAN.md).
+# OpenSSL gives it HTTPS trackers, SSL torrents and its random numbers
+# (RAND_bytes): the getrandom() it would call on FreeBSD otherwise isn't in
+# the payload libc. Logging and I2P are off, as in the other PS5 builds.
+step_libtorrent() {
+    log "libtorrent-rasterbar 2.0.16 (static; OpenSSL, DHT, encryption; no logging, no I2P)"
+    [ -f "$SYSROOT/include/boost/version.hpp" ] || die "libtorrent needs the Boost headers: build.sh boost"
+    fetch https://github.com/arvidn/libtorrent/releases/download/v2.0.16/libtorrent-rasterbar-2.0.16.tar.gz \
+        8463b8d786141c3923dbf54ab34e5c3312af9913b591239cb0e30f66ead34b9b
+    unpack libtorrent "$FETCHED"
+    cmake_pkg libtorrent -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_EXTENSIONS=OFF \
+        -Dbuild_tests=OFF -Dbuild_examples=OFF -Dbuild_tools=OFF -Dpython-bindings=OFF \
+        -Ddht=ON -Dencryption=ON -Dextensions=ON -Dexceptions=ON \
+        -Dlogging=OFF -Di2p=OFF -Ddeprecated-functions=OFF -Dmutable-torrents=OFF -Dstreaming=ON \
+        -DBoost_INCLUDE_DIR="$SYSROOT/include" -DBoost_NO_BOOST_CMAKE=ON -DBoost_NO_SYSTEM_PATHS=ON \
+        -DOPENSSL_ROOT_DIR="$SYSROOT" -DOPENSSL_USE_STATIC_LIBS=ON \
+        -DOPENSSL_INCLUDE_DIR="$SYSROOT/include" \
+        -DOPENSSL_SSL_LIBRARY="$SYSROOT/lib/libssl.a" -DOPENSSL_CRYPTO_LIBRARY="$SYSROOT/lib/libcrypto.a" \
+        -DCMAKE_CXX_FLAGS="$CXXFLAGS_COMMON -I$SYSROOT/include -DNDEBUG -w"
+    grep -q 'TORRENT_USE_OPENSSL' "$BLD/build.ninja" ||
+        die "libtorrent: built without OpenSSL (HTTPS trackers and its random numbers need it)"
+    # No call the payload libc can't satisfy: getrandom() (see above).
+    local undef
+    undef="$("$SDK/bin/prospero-nm" -u "$SYSROOT/lib/libtorrent-rasterbar.a")" || die "libtorrent: nm failed"
+    if grep -qw getrandom <<<"$undef"; then
+        die "libtorrent: calls getrandom(), which the PS5 doesn't have"
+    fi
+    mkdir -p "$SYSROOT/share/licenses/libtorrent"
+    cp "$SRC/LICENSE" "$SYSROOT/share/licenses/libtorrent/"
+    fix_sysroot; cleanup libtorrent
+}
+
 STEPS_M1=(tools compat zlib brotli libpng libjpeg_turbo libwebp expat libiconv proxy_libintl
           libxml2 libxslt sqlite libpsl icu freetype harfbuzz fontconfig pcre2 libffi glib
           openssl nghttp2 libsoup glib_networking libepoxy libxkbcommon lcms2
@@ -1121,16 +1170,20 @@ STEPS_M1=(tools compat zlib brotli libpng libjpeg_turbo libwebp expat libiconv p
 STEPS_M2=(dav1d ffmpeg libogg libvorbis opus gstreamer gst_plugins_base gst_plugins_good gst_plugins_bad gst_libav gst_full)
 # Not in any default set (WebGPU builds): build.sh dawn radv; GPU=radv builds: dawn-radv
 STEPS_GPU=(dawn radv dawn-radv)
+# The torrent daemon (TORRENT-PLAN.md): build.sh torrent
+STEPS_TORRENT=(boost libtorrent)
 
 if [ "${1:-}" = "--list" ]; then
     echo "# Milestone 1 (default)"; printf '%s\n' "${STEPS_M1[@]}" | tr _ -
     echo "# Milestone 2 (media): build.sh m2"; printf '%s\n' "${STEPS_M2[@]}" | tr _ -
     echo "# WebGPU builds: build.sh dawn radv (GPU=radv: dawn-radv too)"; printf '%s\n' "${STEPS_GPU[@]}" | tr _ -
+    echo "# The torrent daemon: build.sh torrent"; printf '%s\n' "${STEPS_TORRENT[@]}" | tr _ -
     exit 0
 fi
 STEPS=("$@")
 [ ${#STEPS[@]} -eq 0 ] && STEPS=("${STEPS_M1[@]}")
 [ "${STEPS[*]}" = m2 ] && STEPS=("${STEPS_M2[@]}")
+[ "${STEPS[*]}" = torrent ] && STEPS=("${STEPS_TORRENT[@]}")
 [ "${STEPS[*]}" = all ] && STEPS=("${STEPS_M1[@]}" "${STEPS_M2[@]}")
 for s in "${STEPS[@]}"; do
     fn="step_${s//-/_}"

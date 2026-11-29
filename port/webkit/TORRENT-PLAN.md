@@ -1,0 +1,480 @@
+# BitTorrent in the download manager: plan
+
+Status: phases 0 and 1 done (2026-11-29): the daemon is built and tested on
+the Mac and the console (results below). Phase 2 not started.
+
+## Goal
+
+The browser's Downloads take a `.torrent` file or a `magnet:` link like any
+other download: the same list, progress, pause, resume and remove, and the
+same steps once it is finished (unpack, install an app, make an image, move
+to another drive). Torrents keep going when the browser is closed.
+
+## Decisions
+
+- **The engine is libtorrent-rasterbar 2.0.16** (the newest 2.0, 2026-11-23;
+  2.1 is a newer series, not needed), with the Boost 1.84 headers (headers only, nothing of Boost
+  built). It covers magnet links (DHT, BEP 9/10), PEX, LSD, uTP, encryption,
+  UPnP/NAT-PMP, v1/v2/hybrid torrents and fast resume. Writing our own client
+  was ruled out: PS5Torrent's hand-written C client is the evidence (one
+  16 KiB request in flight per peer, no magnet metadata, no resume, no
+  listener; its own audit, `docs/PLANO_COMPATIBILIDADE_E_DESEMPENHO.md`).
+- **It runs as a resident payload of its own, `parallax-torrent.elf`,** not in
+  the title and not in the download service (`apps/child/dl-job.c` ends with
+  the title). Like `tools/launcher` (resident on 9031) and ShadowMountPlus:
+  sent to elfldr, it stays until it has nothing left to do or the console
+  sleeps or restarts. It only runs while there are torrents (below). It
+  doesn't link WebKit, so it stays small and builds without the WebKit tree.
+- **The browser talks to it over loopback HTTP + JSON,** like
+  `common/ps5launchers.c` talks to ShadowMountPlus and Kraken Mount: easy to
+  test with `curl`, and the same API serves the daemon's LAN page (phase 5).
+- **Finished torrents go through the jobs we already have:** the browser
+  sends the download service a `job` (extract, install, image, move) on the
+  finished files, as for an HTTP download. The daemon only downloads and
+  seeds.
+
+## What is known from other PS5 projects
+
+PS5 Backup Center (`consolecenterstudio/ps5-backup-center`, GPL-3.0, ships
+libtorrent 2.0.11 in its resident engine) and PS5Torrent
+(`Phoenixx1202/PS5Torrent`, GPL-3.0, a libtorrent 2.0.12 lab ELF next to its
+C client) found the same things independently:
+
+| Problem on the PS5 | Fix |
+| --- | --- |
+| No `getrandom()` in the payload libc | PS5Torrent: patch `config.hpp`/`random.cpp` to use `arc4random_buf()` under `__PROSPERO__` (`src_libtorrent/patches/0001-ps5-arc4random.patch`). PBC: a `getrandom()` shim over `/dev/urandom` (`engine/lab/bt/ps5_compat.cpp`). **We need neither:** built with OpenSSL, libtorrent takes its random numbers from `RAND_bytes` and never calls `getrandom()` (`port/deps/build.sh libtorrent` checks the archive for it). |
+| libtorrent 2's default storage maps files into memory: "Cannot allocate memory" for big files (a 49 GiB image) | `session_params::disk_io_constructor = lt::posix_disk_io_constructor` (both), with `always_pwrite` (PS5Torrent) |
+| The first exception crashed: `__cxa_throw` came from `libSceLibcInternal`, which doesn't know the payload's unwind tables | Link our libunwind, libc++abi and libc++ before the system libraries (PBC `build-system/build.py`). Ours (`toolchain/libcxx19`) has exceptions, RTTI and the LLVM unwinder, and `build.sh` links it already; the spike throws one on purpose to check. |
+| Build defines | `TORRENT_DISABLE_LOGGING`, `TORRENT_USE_I2P=0`, `TORRENT_NO_DEPRECATE`, `BOOST_ASIO_ENABLE_CANCELIO`, `BOOST_ASIO_NO_DEPRECATED`, `BOOST_EXCEPTION_DISABLE`, `BOOST_ASIO_HAS_STD_CHRONO`; `-femulated-tls` |
+
+PBC builds libtorrent without OpenSSL, so HTTPS trackers don't work there.
+We have OpenSSL 3.5.9 in the sysroot and build with it.
+
+Both projects are GPL-3.0, like this one: code can be taken with its origin
+in THIRD-PARTY-NOTICES.md. The plan only needs the patch and the settings
+above, not their code.
+
+## The daemon
+
+```
+ps5browser (title) --HTTP 127.0.0.1:<api>--> parallax-torrent.elf --peers--> internet
+       |                                            |
+       +-- dl-job (download service) <-- job on finished files
+```
+
+- **Where:** `port/webkit/apps/torrent/` (`parallax-torrent.cpp`, the libtorrent
+  wrapper, the HTTP server). libtorrent and the Boost headers are steps in
+  `port/deps/build.sh` (fetched by version and SHA-256, the patch applied,
+  static `libtorrent-rasterbar.a` into the sysroot). The daemon builds with
+  the deps toolchain file (`port/deps/ps5-wpe.cmake`), outside the WebKit
+  build, as `port/webkit/build.sh torrent`. It also builds on the Mac, for
+  the tests.
+- **State:** `/data/ps5webkit/torrent/`: `settings.json`, one resume file per
+  torrent (written through a temporary file and a rename), `torrent.log`
+  (rotated), `torrent.lock`.
+- **One copy:** `flock` on `torrent.lock` (the system drops it however the
+  process ends), and the API port answering `/api/status`, as PBC does.
+- **Output:** stdout/stderr are the elfldr connection, gone once the sender
+  disconnects. Everything goes to `torrent.log`; `SIGPIPE` is ignored.
+- **Ports:** nothing reserves ports on the PS5, so no number is safe for
+  sure. What the code finds out matters more than the number.
+  - Taken by others: elfldr 9021, ftpsrv 2121, ShadowMountPlus 10101,
+    Kraken Mount 8097. PS5 Backup Center uses 52370-52373 for its API and
+    6891-6899 for peers. PS5Torrent uses 12389 for its panel and a random
+    peer port. Ours: the launcher 9031, the link server 9040, the Mac's log
+    server 9999.
+  - **The API:** 9041 first, next to our 9040, then 9042-9049. The daemon
+    writes the port it got to `/data/ps5webkit/torrent/port`, and the
+    browser reads that file. `/api/status` answers
+    `"app": "parallax-torrent"`, and the browser checks that before it sends
+    the token, so it never takes another program on that port for the
+    daemon. The port also serves the LAN page to other devices, under the
+    link server's rules (*The LAN page*). UPnP never opens this port on the
+    router, only the peer port.
+  - **Peers:** not 6881-6889, every client's default, which some ISPs slow
+    down. At first start the daemon picks a random port in 20000-60000
+    (avoiding 52370-52373) and keeps it in `settings.json`. It must stay
+    the same for UPnP and for a port forwarded by hand. If that port is
+    busy, the next few are tried and the log says so. The port can be
+    changed in Settings.
+- **API** (JSON; id = the info hash in hex):
+
+  | Request | Does |
+  | --- | --- |
+  | `GET /api/status` | version, listen port, DHT nodes, total rates, whether it is the only copy |
+  | `GET /api/torrents` | each torrent: name, state, progress, rates, peers/seeds, ETA, size, save path, error |
+  | `GET /api/torrent/<id>` | details: files and their progress, trackers, ratio, times |
+  | `POST /api/add` | `{magnet}` or `{torrent: base64}` or `{path}`, with `save_path`, `paused` |
+  | `POST /api/torrent/<id>/pause`, `/resume`, `/recheck` | |
+  | `POST /api/torrent/<id>/remove` | `{delete_files}` |
+  | `POST /api/settings` | rate limits, active downloads, seeding limits, DHT, UPnP, encryption |
+  | `POST /api/quit` | resume data saved, then exit |
+
+- **No web page can drive it:** a page in the browser can reach
+  `127.0.0.1`. Every request needs an `X-PS5WK-Token` header with the token
+  from `/data/ps5webkit/torrent/token` (made at first start), and the daemon
+  never answers CORS preflights, so a cross-origin `fetch` can't send it.
+- **Settings to start from:** `posix_disk_io`, `always_pwrite`, the disk
+  cache and the number of connections kept small (memory: each payload also
+  costs about 300 of 8192 system page tables, patch 0018's notes), resume
+  data saved every minute while it changes and when a torrent pauses or
+  finishes (phase 1 made it a minute, not 5), alerts only for errors,
+  status and storage.
+
+## The browser
+
+- **Starting it, only when there is work:** the browser never starts the
+  daemon just because it opened. Someone who never adds a torrent never
+  pays for it: about 300 page tables, memory and an open peer port. The
+  title sends `/app0/parallax-torrent.elf` to elfldr and waits for the API
+  (about 5 s) in two cases. One is a torrent being added while `/api/status`
+  doesn't answer. The other is the browser opening when there are
+  unfinished torrents from before (after rest mode or a restart, say). It
+  can tell from the resume files in `/data/ps5webkit/torrent/`, without
+  the daemon. The daemon must survive the title ending, as `ps5wk-relaunch`
+  does; the spike checks this for an ELF the title sent.
+- **Ending itself when it's done:** once every torrent has finished and
+  none is still seeding, the daemon saves its resume data and exits. A
+  torrent stops seeding when seeding is off, when it reaches the ratio or
+  time limit, or when it is paused. The daemon waits a minute first, so
+  adding the next torrent straight after doesn't start a new copy. A
+  torrent paused by hand counts as nothing to do, so the daemon doesn't stay
+  up for it. The browser starts it again when that torrent is resumed. It
+  also exits with nothing to do when started with no torrents (a failed add,
+  say).
+- **Adding:** `ps5wk_downloads_response_policy` takes
+  `application/x-bittorrent` and `.torrent` responses. The file is fetched
+  as now, then given to the daemon. A `magnet:` navigation goes to a "Add
+  torrent?" dialog, which picks the folder as for a download (the user's
+  downloads folder first) and adds it.
+- **The Downloads list** (`downloads.c`): torrent rows next to HTTP
+  downloads, from `/api/torrents`, polled once a second while the list is
+  shown. X pauses or resumes, Square removes (a second press also deletes
+  the files), the details card shows peers, seeds, ratio and files, and the
+  dialog of a finished torrent offers what a finished download does (open in
+  Files, unpack, install, image).
+- **The download manager page** (`dlm.c`, `parallax://downloads` and `/dlm`
+  on the link server): the same rows, and "Add a magnet link" (typing a
+  magnet link on a phone is easier than with the controller).
+- **Settings:** Torrents on or off (on by default; off: a `.torrent` is
+  saved like any other file and a `magnet:` link shows a short message
+  pointing to the setting); keep downloading and seeding after the
+  browser closes (on by default: the daemon stays until it has nothing
+  left to do; off: the title sends `/api/quit` as it winds down); speed limits; stop seeding at a ratio or after a time; DHT,
+  UPnP, encryption.
+
+## The phases
+
+Each phase ends with a check on the console. Times are rough.
+
+### 0. Spike (1-2 days): go or no-go
+
+- libtorrent, the Boost headers and the patch built into the sysroot.
+- A minimal `parallax-torrent.elf`: a magnet link or a `.torrent` from
+  `/data/ps5webkit/torrent/job.txt`, download to `/data`, log progress.
+- Passes when, on the console: a known public torrent (a Debian ISO)
+  finishes from a magnet link through DHT with its hash checked; the same
+  from a `.torrent`; an HTTPS tracker answers; a deliberate `throw` is caught;
+  pausing and starting again uses its resume data and doesn't download it
+  again; the ELF keeps running after the elfldr connection closes and after
+  the title that sent it is killed.
+- Measured: download speed to the internal drive, peak memory, ELF size.
+
+**Results (2026-11-29, 13.60, internal drive, Debian 13.8.0 netinst,
+794.8 MB):** go.
+
+- **Build:** `port/deps/build.sh torrent` (Boost 1.84 headers, then
+  libtorrent 2.0.16: static, OpenSSL 3.5.9, 26 s) and
+  `port/webkit/build.sh torrent`. No patch was needed. The ELF is 9.6 MB
+  stripped (12.9 MB not). It imports no C++ runtime from the system: the
+  build fails if it imports `__cxa_throw` and the like.
+- **Exceptions:** a `throw` of ours and one from inside libtorrent
+  (`parse_magnet_uri`) were both caught, in every run.
+- **Magnet through DHT only** (no tracker in the link): metadata in 5.0 s
+  (1.2 s once the DHT knew peers). 213 MB in about 45 s, then it stopped
+  (`stop_after_mb`) and saved its resume data.
+- **Resume:** the next run loaded it ("checked: 26.54% already there") and
+  fetched only the rest, 599 MB in 90 s (6.65 MB/s on average, up to
+  156 peers). The recheck of every piece took 3 s and matched.
+- **elfldr connection closed** (the sender killed at 38%): it went on and
+  finished (`torrent.log`). That the title can be killed under a payload
+  it sent is already shown by `ps5wk-relaunch`, which does it on every
+  restart. The daemon itself is checked from the title in phase 2.
+- **.torrent file** (Debian's HTTP tracker and HTTPS web seeds, plus HTTPS
+  trackers), into an empty folder: finished in 88 s (9.17 MB/s on average,
+  11 MB/s at best). The recheck matched.
+- **HTTPS:** the web seed on cdimage.debian.org served data, and its
+  archive URL answered 404 (13.8.0 isn't archived yet), so the TLS
+  connection and the certificate check work with the CA bundle in
+  `/data/ps5webkit/etc/ssl`. An HTTPS tracker answered (8 peers).
+- **UPnP** mapped the peer port (TCP and UDP) on the router every time.
+- **Peak memory** (`ru_maxrss`): 34-42 MB through peers and trackers. It
+  was 163 MB from the first seconds of the `.torrent` run, which had the
+  web seeds. Phase 1 found this was the measurement, not the web seeds
+  (below).
+- **Open for phase 1:** Debian's plain-HTTP tracker
+  (`bttracker.debian.org:6969`) timed out from the console in both runs
+  that used it, though it answers the Mac in 2 s. The download didn't need
+  it, but HTTP trackers must work. Phase 1 found this was the tracker
+  (below).
+- **For phase 4 (exFAT):** the files grow to their last written piece at
+  once (a partial file was 762 of 795 MB). On exFAT that means the system
+  writing zeros up to there.
+
+### 1. The daemon (about a week)
+
+- The wrapper, the API, state and resume, one copy, the token, the log.
+- Tests on the Mac (`port/webkit/test/torrent/`): a local seeder (libtorrent
+  on the Mac, the peer added by hand), add, pause, resume, remove, restart
+  in the middle, a broken `.torrent`, a wrong token, a cross-origin request,
+  and the daemon exiting by itself a minute after its last torrent is done
+  (and not while one is still seeding).
+- Leaks: memory, file descriptors and threads stay level under load. This
+  is a stress test of the daemon's own code on the Mac, not a 24-hour run
+  on the console. libtorrent runs for months in qBittorrent and Deluge, and
+  what's new is ours. A day of downloading and seeding Linux ISOs would
+  find little more, at the cost of a day of upload. Over time on the
+  console, the daemon's 5-minute log lines (memory, heap, threads, fds)
+  are watched through phase 2, where the browser starts it in normal use.
+
+**Results (2026-11-29):** done.
+
+- **What there is:** `apps/torrent/parallax-torrent.cpp` (the daemon),
+  `http.cpp`/`http.hpp` (an HTTP/1.1 server on `poll()` in the main
+  thread: one request per connection, 16 KiB of header, 16 MiB of body,
+  32 connections, 15 s each) and `json.hpp`. It builds with
+  `port/webkit/build.sh torrent` (9.8 MB stripped).
+- **The API** is the table above, plus:
+  - `GET /api/settings`.
+  - `trackers` and `peers` (`"ip:port"`) on `/api/add`. Adding a torrent
+    that's already there returns `"existing": true` and gives it those
+    trackers and peers.
+  - `/api/status` without the token answers only
+    `{"app":"parallax-torrent","version":"1"}`. With the token it adds
+    `has_work`, `ends_in` (seconds until it ends itself, or null),
+    `memory_mb` (resident), `heap_mb` (allocated and not freed), `threads`
+    and `fds`. Every 5 minutes the log has a line with the same figures.
+- **Torrent states** in `/api/torrents`: `metadata`, `checking`, `queued`
+  (libtorrent's queue holds it), `downloading`, `seeding`, `paused`
+  (paused by hand), `finished` (done, not seeding) and `error`.
+- **Files:** besides the plan's, the daemon writes `torrents.json` (the
+  list as `/api/torrents` gives it) every 15 s while it changes, and at
+  exit with `"running": false`, so the browser can show the torrents while
+  the daemon isn't running. It also writes `port` once it's ready, and
+  removes it at exit.
+- **The defaults:**
+  - Seeding on, until a ratio of 1.0 or 24 hours, whichever comes first
+    (`seed_ratio`, `seed_minutes`; 0 means no limit). A torrent resumed by
+    hand after its limit counts again from then.
+  - 3 active downloads and 5 active seeds; 200 connections.
+  - Speed limits also apply to peers on the LAN. libtorrent leaves LAN
+    peers out by default; qBittorrent's default includes them.
+  - Web seed requests up to 2 MiB (libtorrent's default is 16 MiB, each
+    one buffered).
+  - uTP on (`utp`).
+- **Resume data:** written when a torrent is added (a magnet link gets
+  none from libtorrent until its metadata comes). It's written again on
+  metadata, finish, pause and resume, every minute while it changes, and at
+  exit. Killed without warning (a crash; rest mode, perhaps), it starts
+  from the last save and downloads again what came after. That is at most
+  a minute's worth, and nothing breaks. libtorrent trusts its resume data
+  and doesn't check the files.
+- **Mac tests** (`test/torrent/torrent-test.sh`, 66 checks, about 75 s):
+  - `mac-libtorrent.sh` builds the same libtorrent for the Mac.
+  - Two copies of the daemon run: a seeder and a leech with the seeder as
+    their only peer. DHT, LSD, UPnP and uTP are off, and the seeder is
+    held to 1.5 MB/s.
+  - API checks:
+    - The token: missing, wrong, and the file being 0644.
+    - Refused: another site's `Origin`, a rebinding `Host`, and a
+      preflight (405, no CORS headers).
+    - Bad input: a broken `.torrent`, a broken magnet link, a missing path,
+      a bad `save_path`, and an unknown or bad setting (nothing changes).
+  - The download:
+    - Add a `.torrent` by path; adding it again gives the same one.
+    - SIGKILL in the middle, then it carries on.
+    - Pause (nothing more comes in, and it counts as nothing to do), then
+      resume.
+    - SIGTERM in the middle, then it carries on from its resume data.
+    - Finished: the files match the seeder's, and the details list each
+      file's progress.
+  - Ending itself:
+    - It doesn't end while seeding.
+    - Seeding off: the torrent stops seeding and the daemon ends itself.
+      `port` goes, and `torrents.json` says it isn't running.
+    - Started again with only a finished torrent, it ends itself again.
+      Removing that torrent with its files deletes them.
+  - A magnet link, with its metadata from the peer; then a second copy on
+    the same folder is refused; `/api/quit`; a recheck; settings changed
+    while it runs.
+  - The second copy took 9042 because the first had 9041.
+  - Also with `SANITIZE=1` (ASan and UBSan): clean.
+- **The leak test** (`test/torrent/torrent-test.sh stress`, about 70 s):
+  - The load:
+    - 100,000 API requests, 4 at a time: good ones; refused ones (no or
+      wrong token, another site's `Origin`, a preflight); broken ones (not
+      JSON, unknown ids); and 1.4 MB bodies.
+    - Settings changes, and 100 rounds of adding 20 torrents and removing
+      them with their files.
+    - 40 connections that send half a request or nothing. That is more
+      than the 32 it takes. They're all dropped after 15 s.
+  - Results:
+    - The live heap went from 1,953,584 to 1,964,912 bytes (+11 KB, a
+      tenth of a byte per request).
+    - `leaks` found 0 leaked bytes.
+    - fds and threads stayed the same.
+    - 6,000 requests/s.
+  - The live heap comes from macOS's `heap` tool. The resident size
+    (15 MB, 42 MB after the burst, 17 MB later) and malloc's own "in
+    use" both count what the allocator keeps and hands back up to a
+    minute later, so neither shows a leak.
+- **On the console,** with a magnet link that never gets its metadata (so
+  nothing downloads): 20,000 requests from the Mac (115 a second over the
+  LAN), every answer right. The heap stayed at 2.0-2.1 MB (Sony's
+  `malloc_stats_fast`; FreeBSD's `mallctl` isn't exported), resident
+  15 MB, 23 fds and 3 threads.
+- **Console** (13.60, the internal drive, Debian 13.8.0 netinst, driven
+  from the Mac with `curl` through `debug-lan`):
+  - **Started with no torrents:** it ended itself after 60 s, as planned.
+  - **A magnet link** with an HTTP tracker (opentrackr) and an HTTPS one,
+    then the same as a `.torrent` by path (`"existing": true`).
+  - **Pause, resume and `/api/quit`** at 15.8%; started again, it carried
+    on from 18% with no recheck.
+  - **Finished** at up to 11 MB/s, with 185 peers.
+  - **Removed with its files,** then added again from the `.torrent` (the
+    web seeds): finished in about 70 s.
+  - **The elfldr connection closed** while it seeded, and it went on.
+  - **Seeding off:** the torrent stopped seeding, and the daemon ended
+    itself 60 s later.
+- **Memory:** current RSS (`kern.proc.pid`, as `apps/child` reads it):
+  - 15 MB idle.
+  - 26-39 MB while downloading at 100-185 peers, the web seed run included
+    (37 MB at most).
+  - 32 MB seeding.
+  - The 163 MB of phase 0 was `ru_maxrss`. On the PS5 that starts with
+    what elfldr had when it started the payload: this build read 145 MB
+    at uptime 0, with no torrents. The daemon no longer reports it.
+- **Threads and files:** 3 threads; 40-130 fds, rising and falling with
+  the peers.
+- **The plain-HTTP tracker:** opentrackr's HTTP tracker answered the
+  console (scrape: 40 seeds, 20 leechers). Debian's tracker
+  (`bttracker.debian.org:6969`) times out from the Mac too, over IPv4 and
+  IPv6: it was down, and the PS5 was fine.
+- **For development:** files in the state folder, as elfldr passes no
+  arguments.
+  - `debug` logs every libtorrent alert, peers and trackers too.
+  - `debug-lan` makes the API listen on every address (still with the
+    token), for `curl` from a computer.
+  - Neither is there normally. Phase 5's LAN page replaces `debug-lan`.
+- **Left for phase 2:**
+  - The browser may add a torrent just as the daemon begins to end
+    itself. From then on (`"ending": true`), `/api/add` answers 503. The
+    browser must then start a new copy once the old one is gone (`port`
+    removed, the lock free).
+  - A paused torrent that is resumed doesn't reconnect to a peer it was
+    connected to in the last minute (libtorrent's `min_reconnect_time`).
+    That doesn't matter with a real swarm, where trackers and the DHT give
+    peers again at once, as on the console.
+- **Watched in phase 2:** the 5-minute log lines over long runs, with
+  torrents downloading and seeding.
+
+### 2. The browser, first pass (about a week)
+
+- Starting the daemon, adding from `.torrent` and `magnet:`, the rows, the
+  details card, X and Square, and finished torrents into the existing jobs.
+- Console: a torrent from a web page to an installed app, with the browser
+  closed in the middle and opened again.
+- Over the phase, in normal use: the daemon's 5-minute log lines (memory,
+  heap, threads, fds) in `torrent.log` stay level over long runs with
+  torrents downloading and seeding. This takes the place of phase 1's
+  24-hour run.
+
+### 3. The download manager page and settings (a few days)
+
+- The page's torrent rows and "Add a magnet link", the settings, and
+  `/api/quit` on close when keeping torrents running is off.
+
+### 4. Hardening (a week, depending on what the measurements show)
+
+- **exFAT USB:** pieces arrive in random order, and exFAT has no sparse
+  files (`common/ps5fetch.h`): a write far past the end makes the system fill
+  the gap with zeros first. Measure on the console. Choices: download to
+  `/data` and then move the files (the download service's `move` job), or
+  preallocate the whole file (`storage_mode_allocate`), slow once at the
+  start. The free-space check comes first either way.
+- **Games:** slow down (or pause) while a game is in front, as
+  ShadowMountPlus holds its scans. Which app is in front: as the launcher's
+  `status` finds it.
+- **Rest mode and restart:** the daemon is gone after either. Its resume
+  data is enough, and the browser starts it again when it opens and there
+  are unfinished torrents.
+- Incoming connections: UPnP, and a note for people who forward the port by
+  hand.
+
+### 5. The LAN page (a few days)
+
+The daemon serves its own page at `http://<ps5>:<port>/` (9041 unless it had
+to fall back), so torrents can be managed from a phone or a computer while
+the browser is closed.
+
+- **What it does:** the same as the browser's torrent rows. You can see
+  progress, rates, peers and files; pause, resume, recheck and remove
+  (with or without the files); add a magnet link, a `.torrent` file or a
+  URL; and change the speed and seeding limits. No unpack or install jobs:
+  those go through the download service, which needs the browser. The
+  page polls `/api/torrents` once a second while it is visible.
+- **The link server's rules, the same files:** with
+  `/data/ps5webkit/push-off`, the daemon listens on loopback only and
+  there's no LAN page. A PIN in `/data/ps5webkit/push-pin.txt` is needed
+  on every LAN request (`X-PS5-PIN` or `?pin=`, the page asks for it once
+  and keeps it). The token is only for loopback. As with the link server,
+  no CORS headers are sent, and a request with an `Origin` must come from
+  the address it was sent to, which must be an IP, `localhost`, a name
+  without dots or a `.local`/`.lan`/`.home` name, so another web page can't
+  drive it, through DNS rebinding either. Both files are read at start, and
+  again when the browser sends `/api/settings` after either one changes.
+- **Without a PIN, anyone on the LAN can add torrents and delete what they
+  downloaded.** That is the same trust the link server and `/dlm` already
+  give the LAN, but the page says so at the top, with a pointer to
+  Settings.
+- **Finding it:** the browser's `/dlm` page and Settings link to the
+  daemon's page at the port in `/data/ps5webkit/torrent/port`, and the
+  start page's QR card can show it.
+- **Only while the daemon runs:** it ends itself when there's nothing left
+  to do (*Ending itself when it's done*), and then the page can't be
+  reached. To add the first torrent from a phone, use `/dlm` on the link
+  server (the browser starts the daemon). The page says so if a request
+  fails after it was working.
+- **Tests:** on the Mac, the PIN, `push-off`, a cross-origin `fetch`, an
+  `Origin` of another site and a rebinding `Host` (refused), and the page
+  in Safari and Chrome. On the console, the page from a phone with the
+  browser closed.
+
+### 6. Later, if wanted
+
+- A system notification when a torrent finishes while the browser is closed.
+- A watch folder; making a torrent from a file to share.
+
+## Risks
+
+- **libtorrent may not build or run as is:** the spike is there for this.
+  Two other projects got it to build, one ships it, and the fixes they needed
+  are known.
+- **Memory with big torrents and many peers:** limits in the settings. In
+  phase 1, 26-39 MB at up to 185 peers; the leak test found nothing. The
+  5-minute log lines are watched over long runs in phase 2.
+- **Slow writes on exFAT:** phase 4; the internal drive works anyway.
+- **How it looks:** a torrent client in a PS5 homebrew browser will be read
+  as a piracy feature. Torrents are on by default (decided), so the rest
+  matters more: no search or index of torrents in the browser, and
+  documentation and examples with legal content only (Linux images).
+
+## Decided (2026-11-29)
+
+1. The name is `parallax-torrent.elf`. The API is on 9041, then
+   9042-9049, with the port written to `torrent/port`. Peers use a random
+   port, kept once chosen.
+2. Torrents are on by default.
+3. Downloading and seeding go on after the browser closes, by default. The
+   daemon ends itself once nothing is left to do.
+4. The LAN page is wanted: phase 5.
