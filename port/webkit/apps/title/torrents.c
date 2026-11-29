@@ -90,13 +90,14 @@ typedef struct {
     gboolean dht, upnp;
     char encryption[12];  /* "enabled" (preferred), "forced", "disabled" */
     char games[8];        /* while a game runs: "slow", "pause", "on" */
+    gboolean notify;      /* a PS5 notification when a torrent finishes and the browser isn't in front */
     int peerPort;         /* 0: the daemon's own (picked at random at its first start) */
     gboolean portReset;   /* set back to 0 after one was set: the daemon picks a new one (sent once) */
     gboolean pending;     /* changed here and not yet taken by the daemon (sent when it next answers) */
     char folder[600];     /* the daemon's save_path: the browser's default download folder ("" not known yet; not saved) */
 } Settings;
 
-static const Settings defaults = { TRUE, TRUE, 0, 0, TRUE, 1.0, 24 * 60, TRUE, TRUE, "enabled", "slow", 0, FALSE, FALSE, "" };
+static const Settings defaults = { TRUE, TRUE, 0, 0, TRUE, 1.0, 24 * 60, TRUE, TRUE, "enabled", "slow", TRUE, 0, FALSE, FALSE, "" };
 static GMutex settingsLock; /* settings, serial, service */
 static Settings settings;
 static gboolean settingsLoaded;
@@ -156,6 +157,7 @@ static void loadSettingsLocked(void)
         if (games && (!strcmp(games, "slow") || !strcmp(games, "pause") || !strcmp(games, "on")))
             snprintf(settings.games, sizeof settings.games, "%s", games);
         g_free(games);
+        BOOL_KEY("notify", notify);
         INT_KEY("peer-port", peerPort, 0, 65535);
         BOOL_KEY("peer-port-reset", portReset);
         BOOL_KEY("pending", pending);
@@ -191,6 +193,7 @@ static void saveSettings(const Settings* s)
     g_key_file_set_boolean(file, "torrents", "upnp", s->upnp);
     g_key_file_set_string(file, "torrents", "encryption", s->encryption);
     g_key_file_set_string(file, "torrents", "games", s->games);
+    g_key_file_set_boolean(file, "torrents", "notify", s->notify);
     g_key_file_set_integer(file, "torrents", "peer-port", s->peerPort);
     if (s->portReset)
         g_key_file_set_boolean(file, "torrents", "peer-port-reset", TRUE);
@@ -216,9 +219,9 @@ static char* daemonSettingsJSON(const Settings* s)
     GString* out = g_string_new(NULL);
     g_string_append_printf(out,
         "{\"download_limit\":%lld,\"upload_limit\":%lld,\"seed\":%s,\"seed_ratio\":%s,\"seed_minutes\":%d,\"dht\":%s,\"upnp\":%s,\"encryption\":\"%s\","
-        "\"games\":\"%s\"",
+        "\"games\":\"%s\",\"notify\":%s",
         (long long)s->downKiB * 1024, (long long)s->upKiB * 1024, s->seed ? "true" : "false", ratio, s->seedMinutes, s->dht ? "true" : "false",
-        s->upnp ? "true" : "false", s->encryption, s->games);
+        s->upnp ? "true" : "false", s->encryption, s->games, s->notify ? "true" : "false");
     if (s->peerPort || s->portReset)
         g_string_append_printf(out, ",\"peer_port\":%d", s->peerPort);
     if (s->folder[0]) {
@@ -471,6 +474,8 @@ static void adoptSettings(PS5TorrentConn* conn)
         const char* games = mj_string(j, "games");
         if (games && (!strcmp(games, "slow") || !strcmp(games, "pause") || !strcmp(games, "on")))
             snprintf(s.games, sizeof s.games, "%s", games);
+        if ((v = mj_get(j, "notify")) && mj_kind(v) == MJ_BOOL)
+            s.notify = mj_bool(j, "notify");
         char* a = daemonSettingsJSON(&s);
         char* b = daemonSettingsJSON(&settings);
         changed = strcmp(a, b) != 0;
@@ -834,7 +839,7 @@ const char* ps5wk_torrents_set(GHashTable* params)
 {
     Settings s = currentSettings(NULL), was = s;
     static const char* const keys[] = { "enabled", "keepRunning", "downloadLimit", "uploadLimit", "seed", "seedRatio", "seedMinutes", "dht", "upnp",
-        "encryption", "games", "peerPort" };
+        "encryption", "games", "notify", "peerPort" };
     gboolean any = FALSE;
     for (unsigned i = 0; i < G_N_ELEMENTS(keys); i++) {
         const char* v = g_hash_table_lookup(params, keys[i]);
@@ -847,6 +852,7 @@ const char* ps5wk_torrents_set(GHashTable* params)
                 : !strcmp(k, "seed") ? !boolText(v, &s.seed)
                 : !strcmp(k, "dht") ? !boolText(v, &s.dht)
                 : !strcmp(k, "upnp") ? !boolText(v, &s.upnp)
+                : !strcmp(k, "notify") ? !boolText(v, &s.notify)
                 : FALSE)
             return "On (1) or off (0)";
         if (!strcmp(k, "downloadLimit") && !wholeText(v, 0, 1024 * 1024, &s.downKiB))
@@ -894,8 +900,8 @@ const char* ps5wk_torrents_set(GHashTable* params)
     settingsSerial++;
     g_mutex_unlock(&settingsLock);
     saveSettings(&s);
-    spike_log("[torrents] settings: on %d, keep running %d, limits %d/%d KiB/s, seed %d (ratio %.2f, %d min), DHT %d, UPnP %d, encryption %s, games %s, peer port %d",
-        s.enabled, s.keepRunning, s.downKiB, s.upKiB, s.seed, s.seedRatio, s.seedMinutes, s.dht, s.upnp, s.encryption, s.games, s.peerPort);
+    spike_log("[torrents] settings: on %d, keep running %d, limits %d/%d KiB/s, seed %d (ratio %.2f, %d min), DHT %d, UPnP %d, encryption %s, games %s, notify %d, peer port %d",
+        s.enabled, s.keepRunning, s.downKiB, s.upKiB, s.seed, s.seedRatio, s.seedMinutes, s.dht, s.upnp, s.encryption, s.games, s.notify, s.peerPort);
     if (was.enabled && !s.enabled) {
         /* off: the daemon ends (its torrents carry on when they are on again) */
         while (ps5wk_torrents_ask_count())
@@ -930,9 +936,9 @@ char* ps5wk_torrents_settings_json(void)
     GString* out = g_string_new(NULL);
     g_string_append_printf(out,
         "{\"enabled\":%s,\"keepRunning\":%s,\"downloadLimit\":%d,\"uploadLimit\":%d,\"seed\":%s,\"seedRatio\":%s,\"seedMinutes\":%d,\"dht\":%s,"
-        "\"upnp\":%s,\"encryption\":\"%s\",\"games\":\"%s\",\"peerPort\":%d",
+        "\"upnp\":%s,\"encryption\":\"%s\",\"games\":\"%s\",\"notify\":%s,\"peerPort\":%d",
         s.enabled ? "true" : "false", s.keepRunning ? "true" : "false", s.downKiB, s.upKiB, s.seed ? "true" : "false", ratio, s.seedMinutes,
-        s.dht ? "true" : "false", s.upnp ? "true" : "false", s.encryption, s.games, s.peerPort);
+        s.dht ? "true" : "false", s.upnp ? "true" : "false", s.encryption, s.games, s.notify ? "true" : "false", s.peerPort);
     int elf = open(PS5TORRENT_ELF, O_RDONLY);
     if (elf >= 0)
         close(elf);

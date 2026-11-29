@@ -51,6 +51,11 @@
  * browser), torrents slow down (the "games" setting: "slow", 1 MiB/s down,
  * 64 KiB/s up, 30 connections at most), pause ("pause") or carry on ("on").
  *
+ * Notifications: a torrent that finishes downloading while the browser
+ * isn't in front (closed, or a game running) is a PS5 notification
+ * ("notify" setting, on by default); on the Mac a line in the notifications
+ * file. Only a real download: not a recheck, nor a start with it done.
+ *
  * The id of a torrent is its v1 info hash in hex, or the v2 one for a
  * v2-only torrent, as known when it was added.
  */
@@ -494,6 +499,7 @@ struct Settings {
     bool dht = true, lsd = true, upnp = true, utp = true;
     std::string encryption = "enabled"; /* enabled, forced, disabled */
     std::string games = "slow";         /* while a game runs: slow, pause, on */
+    bool notify = true;                 /* a notification when one finishes, the browser not in front */
     std::string savePath;               /* "" until set: gDir/dl */
 
     Json toJson() const
@@ -514,6 +520,7 @@ struct Settings {
             .set("utp", utp)
             .set("encryption", encryption)
             .set("games", games)
+            .set("notify", notify)
             .set("save_path", savePath);
     }
 
@@ -598,6 +605,8 @@ struct Settings {
                     s.games = v.string();
                 else
                     why = "games must be \"slow\", \"pause\" or \"on\"";
+            } else if (k == "notify") {
+                ok = boolean(s.notify);
             } else if (k == "save_path") {
                 ok = v.isString() && goodSavePath(v.string());
                 if (ok)
@@ -728,10 +737,10 @@ public:
         std::shared_ptr<State> state = m_state; /* the thread's own reference: it may outlive the daemon at exit */
         std::thread([state] {
             while (!state->quit) {
-                std::string game = look();
+                std::string app = look();
                 {
                     std::lock_guard<std::mutex> g(state->lock);
-                    state->game = game;
+                    state->app = app;
                 }
                 for (int i = 0; i < 20 && !state->quit; i++)
                     std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -739,16 +748,22 @@ public:
         }).detach();
     }
     void quit() { m_state->quit = true; }
+    /* the app in front that isn't the browser ("" none) */
     std::string game()
     {
         std::lock_guard<std::mutex> g(m_state->lock);
-        return m_state->game;
+        return m_state->app == kBrowserTitle ? "" : m_state->app;
+    }
+    bool browserInFront()
+    {
+        std::lock_guard<std::mutex> g(m_state->lock);
+        return m_state->app == kBrowserTitle;
     }
 
 private:
     struct State {
         std::mutex lock;
-        std::string game;
+        std::string app; /* the title ID in front, "" none */
         std::atomic<bool> quit { false };
     };
     static std::string look()
@@ -757,7 +772,7 @@ private:
         std::string text;
         std::ifstream f(gDir + "/debug-app");
         std::getline(f, text);
-        return text == kBrowserTitle ? "" : text;
+        return text;
 #else
         if (!sceLncUtilGetAppIdOfRunningBigApp || !sceLncUtilGetAppTitleId)
             return "";
@@ -768,11 +783,48 @@ private:
         if (sceLncUtilGetAppTitleId(uint32_t(app), id) != 0 || !id[0])
             snprintf(id, sizeof id, "app 0x%x", app);
         id[sizeof id - 1] = 0;
-        return strcmp(id, kBrowserTitle) == 0 ? "" : id;
+        return id;
 #endif
     }
     std::shared_ptr<State> m_state = std::make_shared<State>();
 };
+
+/* A notification on the TV (the system's popup); on the Mac a line in
+ * gDir/notifications, for the tests. */
+#ifndef __APPLE__
+struct NotifyRequest {
+    char unused[45];
+    char message[3075];
+};
+extern "C" int sceKernelSendNotificationRequest(int, NotifyRequest*, size_t, int) __attribute__((weak));
+#endif
+static void notifyTV(const std::string& message)
+{
+    say("notification: %s", message.c_str());
+#ifdef __APPLE__
+    std::ofstream(gDir + "/notifications", std::ios::app) << message << "\n";
+#else
+    if (!sceKernelSendNotificationRequest)
+        return;
+    NotifyRequest req;
+    memset(&req, 0, sizeof req);
+    snprintf(req.message, sizeof req.message, "%s", message.c_str());
+    sceKernelSendNotificationRequest(0, &req, sizeof req, 0);
+#endif
+}
+
+/* "4.49 GB", "312 MB" */
+static std::string sizeText(long long bytes)
+{
+    char text[32];
+    if (bytes >= 1000LL * 1000 * 1000)
+        snprintf(text, sizeof text, "%.2f GB", double(bytes) / 1e9);
+    else if (bytes >= 1000LL * 1000)
+        snprintf(text, sizeof text, "%.0f MB", double(bytes) / 1e6);
+    else
+        snprintf(text, sizeof text, "%.0f KB", double(bytes) / 1e3);
+    return text;
+}
 
 /* The link server's rules for the LAN (push-off, push-pin.txt). */
 struct Lan {
@@ -1194,9 +1246,12 @@ void Daemon::handleAlerts()
             m_checkSpace = true;
         } else if (auto* tf = lt::alert_cast<lt::torrent_finished_alert>(a)) {
             auto st = tf->handle.status();
-            if (st.total_payload_download > 0)
+            if (st.total_payload_download > 0) {
                 say("%s: finished (%.1f MB this time, memory %.0f MB)", tf->torrent_name(),
                     double(st.total_payload_download) / 1e6, memoryMB());
+                if (m_settings.notify && !m_gameWatch.browserInFront())
+                    notifyTV(st.name + " has finished downloading (" + sizeText(st.total_wanted) + ")");
+            }
             saveResume(tf->handle);
         } else if (auto* pa = lt::alert_cast<lt::torrent_paused_alert>(a)) {
             if (m_stopWhy.empty())
@@ -1425,7 +1480,7 @@ pt::Response Daemon::handle(const pt::Request& req)
             return reply(200, m_settings.toJson());
         if (post && lan) {
             for (auto& kv : body.members()) {
-                static const char* const lanKeys[] = { "download_limit", "upload_limit", "seed", "seed_ratio", "seed_minutes", "games" };
+                static const char* const lanKeys[] = { "download_limit", "upload_limit", "seed", "seed_ratio", "seed_minutes", "games", "notify" };
                 if (std::find_if(std::begin(lanKeys), std::end(lanKeys), [&](const char* k) { return kv.first == k; }) == std::end(lanKeys))
                     return reply(403, fail("\"" + kv.first + "\" can only be changed on the PS5"));
             }

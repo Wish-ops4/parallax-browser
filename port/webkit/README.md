@@ -1742,7 +1742,9 @@ closed and ends itself once nothing is left to do.
 - **Settings** (Settings, Downloads, "Torrents"; `/dlm`'s Settings):
   torrents on or off, keep going when the browser closes, speed limits,
   seeding ratio and time, what to do while a game runs (slow down, the
-  default; pause; carry on), DHT, UPnP, encryption, the peer port. They
+  default; pause; carry on), a notification when a torrent finishes
+  while the browser is closed or a game is in front (on by default), DHT,
+  UPnP, encryption, the peer port. They
   are the console's: `/data/ps5webkit/torrents.ini`, and the daemon's own
   `torrent/settings.json`.
 - **Space:** a torrent the drive can't hold the rest of (with 128 MiB kept
@@ -1754,9 +1756,9 @@ closed and ends itself once nothing is left to do.
   one it refuses, as `/dlm` does), and `push-off` keeps it on loopback.
   Five wrong PINs from an address and it waits a minute. The browser's
   own pages can't reach it (*Connections to the console itself*).
-- **Tests:** `test/torrent/torrent-test.sh` (two daemons on the Mac, 113
+- **Tests:** `test/torrent/torrent-test.sh` (two daemons on the Mac, 120
   checks: downloading, seeding limits, the ending, magnet links, the C
-  client, the LAN rules, space and games); `test/torrent/serve-e2e.py`
+  client, the LAN rules, space, games and notifications); `test/torrent/serve-e2e.py`
   serves a page with a `.torrent` and a magnet link for the console.
 
 ## Connections to the console itself (patch 0107, 2026-11-10)

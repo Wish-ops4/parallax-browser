@@ -131,6 +131,7 @@ function renderSettings(){if(!S)return;var h='';
     '<div class="seg">'+[[-1,'Don’t seed'],[0.5,'0.5'],[1,'1'],[2,'2'],[0,'No limit']].map(function(o){return'<button data-r="'+o[0]+'" class="'+(o[0]===ratio?'on':'')+'">'+esc(o[1])+'</button>'}).join('')+'</div>'+
     seg('seed_minutes',[[60,'1 hour'],[360,'6 hours'],[1440,'1 day'],[10080,'1 week'],[0,'No time limit']],S.seed_minutes));
   h+=card('While a game is running','Torrents slow down (1 MB/s, sending 64 KB/s) or pause while a game or another app is in front of the browser.',seg('games',[['slow','Slow down'],['pause','Pause'],['on','Carry on']],S.games));
+  h+=card('Tell me on the PS5 when one finishes','A notification on the TV when a torrent has finished downloading while the browser is closed or a game is in front.',seg('notify',[[true,'On'],[false,'Off']],S.notify));
   $('settings').innerHTML=h}
 function setting(o){api('POST','/api/settings',o).then(function(j){if(j._status==200){S=j;renderSettings();say('Saved.')}else say(j.error||'Not saved')},function(){say('The PS5 didn’t answer')})}
 $('settings').onclick=function(e){var b=e.target.closest('button');if(!b)return;

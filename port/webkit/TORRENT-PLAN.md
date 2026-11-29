@@ -589,6 +589,14 @@ Each phase ends with a check on the console. Times are rough.
   console: the GL probe title (PPSA99016) opened with the browser closed:
   "PPSA99016 is running: torrents slow down", then "has ended: torrents at
   full speed again" when it was closed. Mac tests: the `debug-app` file.
+- **Notifications (added after phase 5):** a torrent that finishes
+  downloading while the browser isn't in front (closed, or a game in
+  front: the same 10 s look) is a PS5 notification, "<name> has finished
+  downloading (4.49 GB)" (`sceKernelSendNotificationRequest`). Only after
+  real downloading in that run: not a recheck, nor a restart with it done.
+  The "notify" setting (Settings, "Tell me when a torrent finishes"; `/dlm`;
+  the LAN page), on by default. Mac tests: a `notifications` file. Not yet
+  seen on the console.
 - **Rest mode and restart:** nothing more was needed. The browser starts
   the daemon when it opens and `torrents.json` has work (checked in phase
   3).

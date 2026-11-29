@@ -364,11 +364,20 @@ def downloading(seeder, leech, tpath, ih, want):
     check("finished, and seeding", r is not None and r["progress"] == 1, r)
     got = tree_hashes(os.path.join(leech.dir, "dl", "set"))
     check("the files are the same as the seeder's", got == want, (sorted(got), sorted(want)))
+    check("a notification: it finished, the browser not in front",
+          notifications(leech) == ["set has finished downloading (13 MB)"], notifications(leech))
     status, j, _ = leech.get(f"/api/torrent/{ih}")
     check("details: the files and their progress",
           status == 200 and sorted(f["path"] for f in j["files"]) == ["set/big.bin", "set/sub/small.txt"]
           and all(f["done"] == f["size"] for f in j["files"]) and j["magnet"].startswith("magnet:?") and j["info_hash_v1"] == ih,
           j)
+
+
+def notifications(d):
+    try:
+        return open(os.path.join(d.dir, "notifications")).read().splitlines()
+    except FileNotFoundError:
+        return []
 
 
 def ending(leech, ih):
@@ -391,6 +400,7 @@ def ending(leech, ih):
     leech.start()
     status, j, _ = leech.get("/api/status")
     check("started with nothing to do: ending soon", j["has_work"] is False and j["ends_in"] is not None, j)
+    check("started with it finished: no second notification", len(notifications(leech)) == 1, notifications(leech))
     status, _, _ = leech.post(f"/api/torrent/{ih}/remove", {"delete_files": True})
     gone = wait_for("the files deleted", lambda: not os.path.exists(os.path.join(leech.dir, "dl", "set", "big.bin")), 5)
     check("remove with its files", status == 200 and gone and leech.row(ih) is None)
@@ -400,6 +410,8 @@ def ending(leech, ih):
 
 
 def magnet(seeder, leech, ih, want):
+    # The browser in front: no notification when this one finishes.
+    open(os.path.join(leech.dir, "debug-app"), "w").write("PPSA99207\n")
     leech.start()
     # Seeding back on (ending() turned it off), so it stays up once the files
     # are in. It has nothing to do until the add: checked straight away.
@@ -418,6 +430,10 @@ def magnet(seeder, leech, ih, want):
     check("the same files", tree_hashes(os.path.join(dl2, "set")) == want)
     check("its row: the file count and the folder the jobs get",
           r is not None and r.get("files") == 2 and r.get("path") == os.path.join(dl2, "set"), r)
+    check("the browser in front: no notification", len(notifications(leech)) == 1, notifications(leech))
+    status, j, _ = leech.get("/api/status")
+    check("the browser in front isn't a game", j.get("game") is None, j)
+    os.unlink(os.path.join(leech.dir, "debug-app"))
 
     status, j, _ = leech.post("/api/quit")
     code = leech.wait_exit(15)
@@ -587,6 +603,11 @@ def hardening(d, tpath, ih):
     j = wait_for("the game gone", lambda: (lambda j: j if "game" in j and j["game"] is None else None)(d.get("/api/status")[1]), 15)
     check("games: the game ended", j is not None and "PPSA01234 has ended" in d.log(), j)
     d.post("/api/settings", {"games": "slow"})
+    status, j, _ = d.post("/api/settings", {"notify": False})
+    check("notify: the setting (off)", status == 200 and j.get("notify") is False, j)
+    check("notify: a bad value: 400", d.post("/api/settings", {"notify": "yes"})[0] == 400)
+    status, j, _ = d.post("/api/settings", {"notify": True})
+    check("notify: on again", status == 200 and j.get("notify") is True, j)
     status, _, _ = d.post("/api/quit")
     check("tight: ends", d.wait_exit(30) == 0)
 
