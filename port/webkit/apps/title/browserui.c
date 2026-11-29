@@ -1272,7 +1272,8 @@ static void listRow(int row, BUIRow* r, void* data)
             ps5wk_files_row((unsigned)row, r);
         if (deleteArmedAt(row)) {
             r->armed = TRUE;
-            snprintf(r->state, sizeof r->state, "Press □ again to delete the file");
+            const char* armed = section == SEC_DOWNLOADS ? ps5wk_downloads_armed_text((unsigned)row) : NULL;
+            snprintf(r->state, sizeof r->state, "%s", armed ? armed : "Press □ again to delete the file");
             r->tone = BUI_TONE_WARN;
         }
     } else {

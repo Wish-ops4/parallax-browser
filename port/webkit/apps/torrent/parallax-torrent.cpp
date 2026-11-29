@@ -26,15 +26,37 @@
  *
  * For development, files in the state folder (elfldr passes no arguments):
  *   debug        as --debug
- *   debug-lan    the API listens on every address, not only loopback, for
- *                curl from a computer; the token is still needed. Until the
- *                LAN page (phase 5), nothing else lets the LAN in.
+ *
+ * The LAN page (TORRENT-PLAN.md phase 5): GET / is a page for a phone or a
+ * computer (lanpage.hpp), whose requests to the API carry the link
+ * server's PIN instead of the token (X-PS5-PIN, or ?pin=). The link
+ * server's files decide, in the folder above the state folder
+ * (/data/ps5webkit; --data on the Mac): with push-off there at start, the
+ * API listens on loopback only; push-pin.txt holds the PIN, read again when
+ * it changes. Without a PIN (or with push-off made later) the LAN gets the
+ * page and /api/status, nothing else, as /dlm on the link server. From the
+ * LAN: no /api/quit, no adding by a path on the console, save paths only
+ * on the console's drives (/data, /mnt/usbN, /mnt/extN), and only the
+ * speed, seeding and games settings. Five wrong PINs from an address and it
+ * waits a minute.
+ * On the Mac only (the tests): --free-mb <n> for the free space every drive
+ * has; the debug-app file holds the title ID of a game "in front".
+ *
+ * Space: a torrent that the drive can't hold the rest of (its free space
+ * less 128 MiB kept free) is paused, with why as its error, until it is
+ * resumed (checked again then, and every 10 s while it downloads).
+ *
+ * Games (TORRENT-PLAN.md phase 4): while another app or game runs in front
+ * (sceLncUtilGetAppIdOfRunningBigApp, as tools/launcher's status; not the
+ * browser), torrents slow down (the "games" setting: "slow", 1 MiB/s down,
+ * 64 KiB/s up, 30 connections at most), pause ("pause") or carry on ("on").
  *
  * The id of a torrent is its v1 info hash in hex, or the v2 one for a
  * v2-only torrent, as known when it was added.
  */
 #include "http.hpp"
 #include "json.hpp"
+#include "lanpage.hpp"
 
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
@@ -54,6 +76,7 @@
 #include <libtorrent/write_resume_data.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -66,9 +89,11 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -78,6 +103,7 @@
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 #ifdef __APPLE__
@@ -100,8 +126,11 @@ const int kApiFirst = 9041, kApiLast = 9049;
 
 std::string gDir = "/data/ps5webkit/torrent";
 int gIdleSeconds = 60;
+long long gFakeFreeMB = -1; /* --free-mb (the Mac's tests) */
+const long long kSpaceReserve = 128LL << 20; /* left free on the drive */
+const char* const kBrowserTitle = "PPSA99207";
 bool gDebug = false; /* --debug: every alert, peers and trackers too, into the log */
-bool gDebugLan = false; /* the debug-lan file: the API on every address */
+std::string gDataDir; /* the link server's files (push-off, push-pin.txt): gDir's parent, or --data */
 
 /* ---- the log ---------------------------------------------------------- */
 
@@ -452,6 +481,8 @@ bool isStopped(const lt::torrent_status& st) { return isPaused(st) && !isManaged
 
 /* ---- settings ---------------------------------------------------------- */
 
+int randomPeerPort();
+
 struct Settings {
     int peerPort = 0;
     long long downloadLimit = 0, uploadLimit = 0; /* bytes/s, 0: none */
@@ -462,6 +493,7 @@ struct Settings {
     int seedMinutes = 24 * 60; /* 0: no limit */
     bool dht = true, lsd = true, upnp = true, utp = true;
     std::string encryption = "enabled"; /* enabled, forced, disabled */
+    std::string games = "slow";         /* while a game runs: slow, pause, on */
     std::string savePath;               /* "" until set: gDir/dl */
 
     Json toJson() const
@@ -481,6 +513,7 @@ struct Settings {
             .set("upnp", upnp)
             .set("utp", utp)
             .set("encryption", encryption)
+            .set("games", games)
             .set("save_path", savePath);
     }
 
@@ -515,8 +548,10 @@ struct Settings {
             long long n = 0;
             bool ok = true;
             if (k == "peer_port") {
-                if ((ok = whole(1025, 65535, n)))
-                    s.peerPort = int(n);
+                /* 0: a new one at random (the browser's "the one it picked"
+                 * after one was set by hand) */
+                if ((ok = (v.isNumber() && v.number() == 0) || whole(1025, 65535, n)))
+                    s.peerPort = n ? int(n) : randomPeerPort();
             } else if (k == "download_limit") {
                 if ((ok = whole(0, 1LL << 31, n)))
                     s.downloadLimit = n;
@@ -557,6 +592,12 @@ struct Settings {
                     s.encryption = v.string();
                 else
                     why = "encryption must be \"enabled\", \"forced\" or \"disabled\"";
+            } else if (k == "games") {
+                ok = v.isString() && (v.string() == "slow" || v.string() == "pause" || v.string() == "on");
+                if (ok)
+                    s.games = v.string();
+                else
+                    why = "games must be \"slow\", \"pause\" or \"on\"";
             } else if (k == "save_path") {
                 ok = v.isString() && goodSavePath(v.string());
                 if (ok)
@@ -637,7 +678,147 @@ struct Entry {
      * (until the daemon restarts). */
     std::int64_t uploadBase = 0;
     std::int64_t seedSecondsBase = 0;
+    /* Paused by us, and why (no space): the row's error until resumed. */
+    std::string note;
 };
+
+/* Free bytes for a non-root user on the drive that holds path (its nearest
+ * folder that exists), or -1. */
+long long freeBytes(std::string path)
+{
+    if (gFakeFreeMB >= 0)
+        return gFakeFreeMB << 20;
+    struct statvfs v;
+    while (!path.empty()) {
+        if (statvfs(path.c_str(), &v) == 0)
+            return (long long)v.f_bavail * (long long)v.f_frsize;
+        size_t slash = path.find_last_of('/');
+        if (slash == std::string::npos || slash == 0)
+            break;
+        path.resize(slash);
+    }
+    return -1;
+}
+
+std::string megabytes(long long bytes)
+{
+    char text[32];
+    if (bytes >= (10LL << 30))
+        snprintf(text, sizeof text, "%.0f GB", double(bytes) / double(1LL << 30));
+    else if (bytes >= (1LL << 30))
+        snprintf(text, sizeof text, "%.1f GB", double(bytes) / double(1LL << 30));
+    else
+        snprintf(text, sizeof text, "%.0f MB", double(bytes) / double(1LL << 20));
+    return text;
+}
+
+/* ---- the app in front ----------------------------------------------------- */
+
+#ifndef __APPLE__
+extern "C" int sceLncUtilGetAppIdOfRunningBigApp(void) __attribute__((weak));
+extern "C" int sceLncUtilGetAppTitleId(uint32_t appId, char* titleId) __attribute__((weak));
+#endif
+
+/* A thread of its own (a system call that hangs can't stop the daemon):
+ * every 10 s, the title ID of the big app running, if it isn't the browser. */
+class GameWatch {
+public:
+    void start()
+    {
+        std::shared_ptr<State> state = m_state; /* the thread's own reference: it may outlive the daemon at exit */
+        std::thread([state] {
+            while (!state->quit) {
+                std::string game = look();
+                {
+                    std::lock_guard<std::mutex> g(state->lock);
+                    state->game = game;
+                }
+                for (int i = 0; i < 20 && !state->quit; i++)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+        }).detach();
+    }
+    void quit() { m_state->quit = true; }
+    std::string game()
+    {
+        std::lock_guard<std::mutex> g(m_state->lock);
+        return m_state->game;
+    }
+
+private:
+    struct State {
+        std::mutex lock;
+        std::string game;
+        std::atomic<bool> quit { false };
+    };
+    static std::string look()
+    {
+#ifdef __APPLE__
+        std::string text;
+        std::ifstream f(gDir + "/debug-app");
+        std::getline(f, text);
+        return text == kBrowserTitle ? "" : text;
+#else
+        if (!sceLncUtilGetAppIdOfRunningBigApp || !sceLncUtilGetAppTitleId)
+            return "";
+        int app = sceLncUtilGetAppIdOfRunningBigApp();
+        if (app <= 0)
+            return "";
+        char id[32] = "";
+        if (sceLncUtilGetAppTitleId(uint32_t(app), id) != 0 || !id[0])
+            snprintf(id, sizeof id, "app 0x%x", app);
+        id[sizeof id - 1] = 0;
+        return strcmp(id, kBrowserTitle) == 0 ? "" : id;
+#endif
+    }
+    std::shared_ptr<State> m_state = std::make_shared<State>();
+};
+
+/* The link server's rules for the LAN (push-off, push-pin.txt). */
+struct Lan {
+    bool listening = false; /* on every address (no push-off at start) */
+    bool off = false;       /* push-off now */
+    std::string pin;        /* "" none */
+    time_t pinStamp = -1, offStamp = -1;
+    std::chrono::steady_clock::time_point checked {};
+    struct Tries {
+        int wrong = 0;
+        std::chrono::steady_clock::time_point until {};
+    };
+    std::map<std::string, Tries> tries; /* by address */
+
+    void refresh()
+    {
+        auto now = std::chrono::steady_clock::now();
+        if (now - checked < std::chrono::seconds(2) && checked.time_since_epoch().count())
+            return;
+        checked = now;
+        struct stat st;
+        time_t offNow = stat((gDataDir + "/push-off").c_str(), &st) == 0 ? st.st_mtime : 0;
+        off = offNow != 0;
+        offStamp = offNow;
+        time_t pinNow = stat((gDataDir + "/push-pin.txt").c_str(), &st) == 0 ? st.st_mtime + st.st_size : 0;
+        if (pinNow != pinStamp) {
+            pinStamp = pinNow;
+            std::string text;
+            std::ifstream f(gDataDir + "/push-pin.txt");
+            std::getline(f, text);
+            size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
+            pin = a == std::string::npos ? "" : text.substr(a, b - a + 1);
+        }
+    }
+};
+
+/* A save path the LAN may give: on the console's drives, no "..". */
+bool lanSavePath(const std::string& p)
+{
+    bool place = p.compare(0, 6, "/data/") == 0 || p.compare(0, 8, "/mnt/usb") == 0 || p.compare(0, 8, "/mnt/ext") == 0;
+#ifdef __APPLE__
+    place = place || p.compare(0, gDir.size() + 1, gDir + "/") == 0 || p.compare(0, 5, "/tmp/") == 0 || p.compare(0, 9, "/private/") == 0;
+#endif
+    return place && p.find("/../") == std::string::npos && (p.size() < 3 || p.compare(p.size() - 3, 3, "/..") != 0)
+        && p.find("/./") == std::string::npos && p.size() < 900;
+}
 
 volatile sig_atomic_t gSignal = 0;
 void onSignal(int sig) { gSignal = sig; }
@@ -674,6 +855,9 @@ private:
             lt::torrent_handle::query_name | lt::torrent_handle::query_save_path | lt::torrent_handle::query_torrent_file);
     }
     Json rowFor(const lt::torrent_status& st, const std::string& id) const;
+    void checkSpace(const std::vector<lt::torrent_status>& all);
+    void applySettings();
+    void watchGame();
     Json torrentList() const;
     void writeSnapshot(bool running);
     static bool hasWork(const std::vector<lt::torrent_status>&);
@@ -701,7 +885,73 @@ private:
     std::chrono::steady_clock::time_point m_idleSince {};
     bool m_idle = false;
     std::string m_lastSnapshot;
+    GameWatch m_gameWatch;
+    Lan m_lan;
+    std::string m_game;       /* what applySettings last saw: "" none */
+    bool m_gamePaused = false; /* the session, for a game */
+    bool m_checkSpace = false; /* at the next tick (a resume, metadata) */
 };
+
+/* The settings, less while a game runs (games: slow). */
+void Daemon::applySettings()
+{
+    lt::settings_pack p = m_settings.pack();
+    if (!m_game.empty() && m_settings.games == "slow") {
+        auto cap = [](long long user, long long most) { return int(user > 0 && user < most ? user : most); };
+        p.set_int(lt::settings_pack::download_rate_limit, cap(m_settings.downloadLimit, 1LL << 20));
+        p.set_int(lt::settings_pack::upload_rate_limit, cap(m_settings.uploadLimit, 64LL << 10));
+        p.set_int(lt::settings_pack::connections_limit, std::min(m_settings.maxConnections, 30));
+    }
+    m_session->apply_settings(p);
+    bool pause = !m_game.empty() && m_settings.games == "pause";
+    if (pause != m_gamePaused) {
+        m_gamePaused = pause;
+        if (pause)
+            m_session->pause();
+        else
+            m_session->resume();
+    }
+}
+
+/* Each tick: what GameWatch saw, applied when it changed. */
+void Daemon::watchGame()
+{
+    std::string game = m_gameWatch.game();
+    if (game == m_game)
+        return;
+    std::string was = m_game;
+    m_game = game;
+    if (!game.empty())
+        say("%s is running: %s", game.c_str(), m_settings.games == "slow" ? "torrents slow down" : m_settings.games == "pause" ? "torrents pause" : "torrents carry on (the games setting)");
+    else
+        say("%s has ended: torrents at full speed again", was.c_str());
+    applySettings();
+}
+
+/* Downloading torrents the drive can't hold the rest of: paused, with why. */
+void Daemon::checkSpace(const std::vector<lt::torrent_status>& all)
+{
+    std::map<std::string, long long> freeOn; /* save path: free bytes (one statvfs each) */
+    for (auto& st : all) {
+        if (st.errc || isStopped(st) || st.is_finished || !st.has_metadata)
+            continue;
+        long long need = st.total_wanted - st.total_wanted_done;
+        if (need <= 0)
+            continue;
+        auto f = freeOn.find(st.save_path);
+        long long free = f != freeOn.end() ? f->second : (freeOn[st.save_path] = freeBytes(st.save_path));
+        if (free < 0 || free - kSpaceReserve >= need)
+            continue;
+        const std::string* id = idOf(st.handle);
+        if (!id)
+            continue;
+        Entry& e = m_torrents[*id];
+        e.note = "Not enough space: it needs " + megabytes(need) + " more, the drive has " + megabytes(std::max(0LL, free)) + " free";
+        say("%s: paused: %s", st.name.c_str(), e.note.c_str());
+        st.handle.unset_flags(lt::torrent_flags::auto_managed);
+        st.handle.pause(lt::torrent_handle::graceful_pause);
+    }
+}
 
 bool Daemon::loadSettings()
 {
@@ -835,6 +1085,11 @@ Json Daemon::rowFor(const lt::torrent_status& st, const std::string& id) const
                 error += ": " + ti->files().file_path(st.error_file);
         }
     }
+    if (error.empty() && isStopped(st)) {
+        auto e = m_torrents.find(id);
+        if (e != m_torrents.end())
+            error = e->second.note;
+    }
     double ratio = done > 0 ? double(st.all_time_upload) / double(done) : 0;
     /* What the browser hands to its jobs: the one file, or the torrent's
      * folder (its files' first path component). "" until the metadata. */
@@ -936,6 +1191,7 @@ void Daemon::handleAlerts()
                 say("%s: metadata: %.1f MB, %d files, %d pieces of %d KiB", ti->name().c_str(),
                     double(ti->total_size()) / 1e6, ti->num_files(), ti->num_pieces(), ti->piece_length() / 1024);
             saveResume(ma->handle);
+            m_checkSpace = true;
         } else if (auto* tf = lt::alert_cast<lt::torrent_finished_alert>(a)) {
             auto st = tf->handle.status();
             if (st.total_payload_download > 0)
@@ -988,7 +1244,12 @@ void Daemon::handleAlerts()
 void Daemon::tick()
 {
     m_ticks++;
+    watchGame();
     auto all = statuses();
+    if (m_checkSpace || m_ticks % 10 == 0) {
+        m_checkSpace = false;
+        checkSpace(all);
+    }
     for (auto& st : all) {
         if (!st.is_finished || isStopped(st) || st.errc)
             continue;
@@ -1084,9 +1345,9 @@ bool goodHost(const std::string& hostHeader)
 
 pt::Response Daemon::handle(const pt::Request& req)
 {
-    /* Loopback only, but for debug-lan; the LAN page (phase 5) changes it. */
-    if (!req.loopback && !gDebugLan)
-        return reply(403, fail("only from this console"));
+    bool lan = !req.loopback;
+    if (lan)
+        m_lan.refresh();
     const std::string& host = req.header("host");
     if (!host.empty() && !goodHost(host))
         return reply(403, fail("refused: Host \"" + host + "\""));
@@ -1096,9 +1357,46 @@ pt::Response Daemon::handle(const pt::Request& req)
     if (req.method == "OPTIONS")
         return reply(405, fail("no cross-origin requests")); /* and no CORS headers */
     bool authorized = sameSecret(req.header("x-ps5wk-token"), m_token);
-
     const std::string& p = req.path;
     bool get = req.method == "GET", post = req.method == "POST";
+
+    /* The LAN page; on the console itself, Downloads in the browser. */
+    if (p == "/" || p == "/index.html") {
+        if (!get)
+            return reply(405, fail("GET only"));
+        pt::Response r { 200, kLanPage, "text/html; charset=utf-8" };
+        return r;
+    }
+    /* From the LAN: the link server's PIN instead of the token. */
+    std::string lanRefused;
+    if (lan && !authorized) {
+        auto now = std::chrono::steady_clock::now();
+        Lan::Tries& t = m_lan.tries[req.peer];
+        std::string pin = req.header("x-ps5-pin");
+        if (pin.empty())
+            pin = req.param("pin");
+        if (m_lan.off)
+            lanRefused = "push-off: the PS5 lets no other device in (Settings, Link server on the network)";
+        else if (m_lan.pin.empty())
+            lanRefused = "no PIN: put one in /data/ps5webkit/push-pin.txt (the link server's) to use this page";
+        else if (now < t.until)
+            lanRefused = "too many wrong PINs: wait a minute";
+        else if (pin.empty())
+            lanRefused = "PIN needed";
+        else if (!sameSecret(pin, m_lan.pin)) {
+            lanRefused = "wrong PIN";
+            if (++t.wrong >= 5) {
+                t.wrong = 0;
+                t.until = now + std::chrono::seconds(60);
+                say("LAN: five wrong PINs from %s: refused for a minute", req.peer.c_str());
+            }
+        } else {
+            t.wrong = 0;
+            authorized = true;
+        }
+        if (m_lan.tries.size() > 256)
+            m_lan.tries.clear();
+    }
     if (p == "/api/status") {
         if (!get)
             return reply(405, fail("GET only"));
@@ -1107,7 +1405,7 @@ pt::Response Daemon::handle(const pt::Request& req)
     if (p.compare(0, 5, "/api/") != 0)
         return reply(404, fail("no such page"));
     if (!authorized)
-        return reply(403, fail("wrong or missing X-PS5WK-Token"));
+        return reply(403, fail(lan ? lanRefused : "wrong or missing X-PS5WK-Token").set("pin", lan && !m_lan.off && !m_lan.pin.empty()));
 
     Json body = Json::object();
     if (post && !req.body.empty()) {
@@ -1125,6 +1423,13 @@ pt::Response Daemon::handle(const pt::Request& req)
     if (p == "/api/settings") {
         if (get)
             return reply(200, m_settings.toJson());
+        if (post && lan) {
+            for (auto& kv : body.members()) {
+                static const char* const lanKeys[] = { "download_limit", "upload_limit", "seed", "seed_ratio", "seed_minutes", "games" };
+                if (std::find_if(std::begin(lanKeys), std::end(lanKeys), [&](const char* k) { return kv.first == k; }) == std::end(lanKeys))
+                    return reply(403, fail("\"" + kv.first + "\" can only be changed on the PS5"));
+            }
+        }
         if (post)
             return apiSettings(body);
         return reply(405, fail("GET or POST"));
@@ -1134,11 +1439,20 @@ pt::Response Daemon::handle(const pt::Request& req)
             return reply(405, fail("POST only"));
         if (!m_stopWhy.empty())
             return reply(503, fail("the daemon is ending"));
+        if (lan) {
+            if (!body["path"].isNull())
+                return reply(403, fail("from another device: a magnet link or a .torrent's contents, not a path"));
+            const Json& save = body["save_path"];
+            if (!save.isNull() && !(save.isString() && lanSavePath(save.string())))
+                return reply(403, fail("save_path must be on the PS5's drives (/data, /mnt/usbN, /mnt/extN)"));
+        }
         return apiAdd(body);
     }
     if (p == "/api/quit") {
         if (!post)
             return reply(405, fail("POST only"));
+        if (lan)
+            return reply(403, fail("only from the PS5"));
         stop("asked to (/api/quit)");
         return reply(200, Json::object().set("ok", true));
     }
@@ -1164,6 +1478,8 @@ pt::Response Daemon::handle(const pt::Request& req)
 pt::Response Daemon::apiStatus(bool full)
 {
     Json j = Json::object().set("app", "parallax-torrent").set("version", kVersion);
+    m_lan.refresh();
+    j.set("lan", Json::object().set("listening", m_lan.listening).set("off", m_lan.off).set("pin", !m_lan.pin.empty()));
     if (!full)
         return reply(200, j);
     auto all = statuses();
@@ -1190,6 +1506,8 @@ pt::Response Daemon::apiStatus(bool full)
         .set("has_work", hasWork(all))
         .set("ends_in", endsIn)
         .set("ending", !m_stopWhy.empty())
+        .set("game", m_game.empty() ? Json() : Json(m_game))
+        .set("games", m_settings.games)
         .set("only_copy", true) /* we hold torrent.lock */
         .set("memory_mb", std::round(memoryMB(&threads)))
         .set("heap_mb", std::round(heapMB() * 10) / 10)
@@ -1304,6 +1622,7 @@ pt::Response Daemon::apiAdd(const Json& body)
     m_ids[h] = id;
     say("added %s \"%s\" into %s", id.c_str(), name.c_str(), savePath.c_str());
     m_idle = false;
+    m_checkSpace = true;
     writeSnapshot(true);
     return reply(200, Json::object().set("id", id).set("existing", false).set("name", name.empty() ? id : name));
 }
@@ -1397,9 +1716,11 @@ pt::Response Daemon::apiAction(const std::string& id, const std::string& action,
         }
         if (st.errc)
             h.clear_error();
+        it->second.note.clear();
         h.set_flags(lt::torrent_flags::auto_managed);
         h.resume();
         m_idle = false;
+        m_checkSpace = true; /* paused again at once if there still isn't room */
         say("%s: resumed", id.c_str());
     } else if (action == "recheck") {
         h.force_recheck();
@@ -1432,7 +1753,7 @@ pt::Response Daemon::apiSettings(const Json& body)
         m_settings = before;
         return reply(500, fail("can't write settings.json"));
     }
-    m_session->apply_settings(m_settings.pack());
+    applySettings();
     say("settings changed: %s", body.dump().c_str());
     return reply(200, m_settings.toJson());
 }
@@ -1441,6 +1762,7 @@ pt::Response Daemon::apiSettings(const Json& body)
 
 void Daemon::shutdown()
 {
+    m_gameWatch.quit();
     say("ending (%s): saving resume data", m_stopWhy.c_str());
     m_http.close();
     unlink((gDir + "/port").c_str());
@@ -1466,7 +1788,9 @@ int Daemon::run()
         return 1;
 
     std::string why;
-    int port = m_http.listen(gDebugLan ? "0.0.0.0" : "127.0.0.1", kApiFirst, kApiLast, why);
+    m_lan.refresh();
+    m_lan.listening = !m_lan.off;
+    int port = m_http.listen(m_lan.listening ? "0.0.0.0" : "127.0.0.1", kApiFirst, kApiLast, why);
     if (!why.empty())
         say("API: %s", why.c_str());
     if (port < 0) {
@@ -1486,16 +1810,18 @@ int Daemon::run()
     m_session->set_peer_class_filter(classes);
     m_dhtNodesIdx = lt::find_metric_idx("dht.dht_nodes");
     loadResumeFiles();
+    m_gameWatch.start();
 
     /* Last: the browser takes the port file as "it's up". */
     if (!writeText(gDir + "/port", std::to_string(port) + "\n")) {
         say("can't write the port file: %s", strerror(errno));
         return 1;
     }
-    if (gDebugLan)
-        say("API on every address, port %d (the debug-lan file: for development only)", port);
+    if (m_lan.listening)
+        say("API on port %d, the LAN page at http://<this PS5>:%d/ (%s)", port, port,
+            m_lan.pin.empty() ? "no PIN in push-pin.txt: the page asks for one" : "with the link server's PIN");
     else
-        say("API on 127.0.0.1:%d", port);
+        say("API on 127.0.0.1:%d (push-off: no LAN page)", port);
 
     tick(); /* knows at once whether there's anything to do */
     auto lastTick = std::chrono::steady_clock::now();
@@ -1544,6 +1870,16 @@ int main(int argc, char** argv)
             gIdleSeconds = std::max(1, atoi(argv[++i]));
         else if (a == "--debug")
             gDebug = true;
+        else if (a == "--data" && i + 1 < argc)
+            gDataDir = argv[++i];
+#ifdef __APPLE__
+        else if (a == "--free-mb" && i + 1 < argc)
+            gFakeFreeMB = std::max(0LL, atoll(argv[++i]));
+#endif
+    }
+    if (gDataDir.empty()) {
+        size_t slash = gDir.find_last_of('/');
+        gDataDir = slash == std::string::npos || slash == 0 ? std::string("/") : gDir.substr(0, slash);
     }
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, onSignal);
@@ -1556,7 +1892,6 @@ int main(int argc, char** argv)
     }
     openLog();
     gDebug = gDebug || access((gDir + "/debug").c_str(), F_OK) == 0;
-    gDebugLan = access((gDir + "/debug-lan").c_str(), F_OK) == 0;
 
     int lock = open((gDir + "/torrent.lock").c_str(), O_RDWR | O_CREAT, 0666);
     /* The browser starts a copy when the last one is ending (its port file

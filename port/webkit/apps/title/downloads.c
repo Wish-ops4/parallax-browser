@@ -850,8 +850,10 @@ char* ps5wk_downloads_summary_json(void)
     /* the free space now (any thread: a file read) */
     char* settingsJSON = g_strdup(snapSettingsJSON ? snapSettingsJSON : "");
     g_mutex_unlock(&snapLock);
-    char* json = g_strdup_printf("{\"folder\":\"%s\",\"free\":%" G_GINT64_FORMAT ",%s%s}", PS5WK_DOWNLOADS_DIR, ps5wk_downloads_free_space(), counts,
-        settingsJSON);
+    char* torrentSettings = ps5wk_torrents_settings_json();
+    char* json = g_strdup_printf("{\"folder\":\"%s\",\"free\":%" G_GINT64_FORMAT ",%s%s,\"torrents\":%s}", PS5WK_DOWNLOADS_DIR,
+        ps5wk_downloads_free_space(), counts, settingsJSON, torrentSettings);
+    g_free(torrentSettings);
     g_free(counts);
     g_free(settingsJSON);
     return json;
@@ -1178,6 +1180,7 @@ static void snapSettings(void)
 {
     GString* out = g_string_new(NULL);
     const char* folder = settings.folder ? settings.folder : PS5WK_DOWNLOADS_DIR;
+    ps5wk_torrents_set_folder(folder);
     char* name = ps5wk_files_place_name(folder);
     g_string_append_printf(out, ",\"connections\":%u,\"ask\":%s,\"deleteArchives\":%s,\"defaultFolder\":", settings.connections,
         settings.ask ? "true" : "false", settings.deleteArchives ? "true" : "false");
@@ -3010,7 +3013,36 @@ static void updateManagerSnapshot(void)
         jsonKey(out, "passwordDo", t->passwordAsk ? askAction(t->askKind, t->askThen) : NULL);
         g_string_append_c(out, '}');
     }
-    g_string_append(out, "]}\n");
+    g_string_append_printf(out, "],\"torrentService\":{\"running\":%s,\"starting\":%s},\"torrents\":[", ps5wk_torrents_running() ? "true" : "false",
+        ps5wk_torrents_starting() ? "true" : "false");
+    for (unsigned i = 0; i < ps5wk_torrents_count(); i++) {
+        const PS5WKTorrent* t = ps5wk_torrents_at(i);
+        g_string_append_printf(out, "%s{\"id\":\"%s\"", i ? "," : "", t->id);
+        jsonKey(out, "name", t->name);
+        jsonKey(out, "state", t->state);
+        jsonKey(out, "savePath", t->savePath);
+        jsonKey(out, "path", t->path);
+        jsonKey(out, "error", t->error);
+        char ratio[32], progress[32];
+        g_ascii_formatd(ratio, sizeof ratio, "%.3f", t->ratio);
+        g_ascii_formatd(progress, sizeof progress, "%.4f", t->progress);
+        g_string_append_printf(out,
+            ",\"progress\":%s,\"size\":%" G_GINT64_FORMAT ",\"done\":%" G_GINT64_FORMAT ",\"down\":%.0f,\"up\":%.0f,\"peers\":%d,\"seeds\":%d,"
+            "\"eta\":%.0f,\"files\":%d,\"ratio\":%s,\"uploaded\":%" G_GINT64_FORMAT ",\"added\":%" G_GINT64_FORMAT ",\"completed\":%" G_GINT64_FORMAT
+            ",\"complete\":%s,\"busy\":%s}",
+            progress, t->size, t->done, t->down, t->up, t->peers, t->seeds, t->eta, t->files, ratio, t->uploaded, t->added, t->completed,
+            ps5wk_torrent_complete(t) ? "true" : "false", ps5wk_torrent_busy(t) ? "true" : "false");
+    }
+    g_string_append(out, "],\"torrentAsks\":[");
+    for (unsigned i = 0; i < ps5wk_torrents_ask_count(); i++) {
+        const PS5WKTorrentAsk* a = ps5wk_torrents_ask_at(i);
+        g_string_append_printf(out, "%s{\"id\":%u", i ? "," : "", a->id);
+        jsonKey(out, "name", a->name);
+        jsonKey(out, "hash", a->hash);
+        g_string_append_c(out, '}');
+    }
+    g_string_append(out, "]");
+    /* (closed by ps5wk_downloads_manager_json, with the torrent settings) */
     /* where an unfinished download the list lost may be: the user's
      * folder, the default one, the favourites, the list's folders */
     GPtrArray* dirs = g_ptr_array_new();
@@ -3072,8 +3104,15 @@ char* ps5wk_downloads_scan_dirs(void)
 char* ps5wk_downloads_manager_json(void)
 {
     g_mutex_lock(&snapLock);
-    char* json = g_strdup(snapManagerJSON ? snapManagerJSON : "{\"ok\":false,\"error\":\"starting\"}\n");
+    char* state = g_strdup(snapManagerJSON);
     g_mutex_unlock(&snapLock);
+    if (!state)
+        return g_strdup("{\"ok\":false,\"error\":\"starting\"}\n");
+    ps5wk_torrents_drawn(); /* the page is open: its torrents' rates every second */
+    char* torrentSettings = ps5wk_torrents_settings_json();
+    char* json = g_strdup_printf("%s,\"torrentSettings\":%s}\n", state, torrentSettings);
+    g_free(state);
+    g_free(torrentSettings);
     return json;
 }
 
@@ -3369,11 +3408,15 @@ const char* ps5wk_downloads_manage_tv(GHashTable* params)
     return manage(params);
 }
 
+static const char* manageTorrent(const char* action, GHashTable* params);
+
 static const char* manage(GHashTable* params)
 {
     const char* action = textParam(params, "do");
     if (!action)
         return "do=<action> missing";
+    if (g_str_has_prefix(action, "torrent") || !strcmp(action, "magnet"))
+        return manageTorrent(action, params);
     const char* idText = textParam(params, "id");
     Download* d = idText ? byID((unsigned)atoi(idText)) : NULL;
 
@@ -3871,7 +3914,7 @@ static gboolean torrentFailed(const PS5WKTorrent* t)
 static void torrentRow(const PS5WKTorrent* t, BUIRow* r)
 {
     static char where[200];
-    char got[32], total[32], speed[32] = "", eta[32] = "", up[32];
+    char got[32], total[32], speed[80] = "", eta[32] = "", up[32];
     ps5wk_torrents_drawn(); /* on screen: its rates every second */
     r->title = *t->name ? t->name : t->id;
     char* place = ps5wk_files_place_name(*t->savePath ? t->savePath : "/data");
@@ -3915,7 +3958,10 @@ static void torrentRow(const PS5WKTorrent* t, BUIRow* r)
     if (!strcmp(t->state, "paused") || !running) {
         r->tone = BUI_TONE_PLAIN;
         snprintf(r->state, sizeof r->state, "Paused");
-        snprintf(r->detail, sizeof r->detail, "%s of %s%s", got, total, running ? "" : " · the torrent service isn't running: X resumes it");
+        snprintf(r->detail, sizeof r->detail, "%s of %s%s", got, total,
+            running                     ? ""
+                : ps5wk_torrents_enabled() ? " · the torrent service isn't running: X resumes it"
+                                           : " · torrents are off (Settings, Downloads)");
         return;
     }
     r->tone = BUI_TONE_ACTIVE;
@@ -3934,9 +3980,14 @@ static void torrentRow(const PS5WKTorrent* t, BUIRow* r)
     } else {
         r->running = t->down > 0;
         snprintf(r->state, sizeof r->state, "%.0f%%", floor(t->progress * 100));
+        char rate[32];
         if (t->down > 1) {
-            formatBytes(speed, sizeof speed, (gint64)t->down);
-            strcat(speed, "/s · ");
+            formatBytes(rate, sizeof rate, (gint64)t->down);
+            snprintf(speed, sizeof speed, "%s/s down · ", rate);
+        }
+        if (t->up > 1) {
+            formatBytes(rate, sizeof rate, (gint64)t->up);
+            snprintf(speed + strlen(speed), sizeof speed - strlen(speed), "%s/s up · ", rate);
         }
         if (t->eta > 0)
             formatETA(eta, sizeof eta, t->eta);
@@ -3997,7 +4048,7 @@ static void torrentSquare(const PS5WKTorrent* t)
 
 static void torrentDetails(const PS5WKTorrent* t, BUIDetails* out)
 {
-    static char size[96], state[200], peers[96], shared[96], times[128], files[32];
+    static char size[96], state[200], peers[96], speeds[80], shared[96], times[128], files[32];
     memset(out, 0, sizeof *out);
     out->title = *t->name ? t->name : t->id;
     int n = 0;
@@ -4025,6 +4076,12 @@ static void torrentDetails(const PS5WKTorrent* t, BUIDetails* out)
         snprintf(peers, sizeof peers, "%d connected, %d of them with the whole torrent", t->peers, t->seeds);
         out->labels[n] = "Peers";
         out->values[n++] = peers;
+        char down[32], upRate[32];
+        formatBytes(down, sizeof down, (gint64)t->down);
+        formatBytes(upRate, sizeof upRate, (gint64)t->up);
+        snprintf(speeds, sizeof speeds, "%s/s down · %s/s up", down, upRate);
+        out->labels[n] = "Speed";
+        out->values[n++] = speeds;
     }
     char up[32];
     formatBytes(up, sizeof up, t->uploaded);
@@ -4217,6 +4274,19 @@ gboolean ps5wk_downloads_square_needs_confirm(unsigned index)
     return FALSE;
 }
 
+const char* ps5wk_downloads_armed_text(unsigned index)
+{
+    unsigned w;
+    if (menuItem(index, &w) != M_TORRENT)
+        return NULL;
+    const PS5WKTorrent* t = ps5wk_torrents_at(w);
+    if (!t)
+        return NULL;
+    if (!ps5wk_torrent_complete(t))
+        return "Press □ again to cancel it and delete what it got";
+    return t->files == 1 ? "Press □ again to delete the file" : "Press □ again to delete the files";
+}
+
 static void deletePartial(Partial* p)
 {
     if (inList(p->path)) { /* continued since it was found (from the phone page): not lost any more */
@@ -4247,6 +4317,7 @@ void ps5wk_downloads_square(unsigned index)
         break;
     case M_ASK:
         ps5wk_torrents_ask_drop(ps5wk_torrents_ask_at(w)->id);
+        updateManagerSnapshot();
         ps5wk_browser_downloads_changed();
         break;
     case M_TASK: {
@@ -4800,46 +4871,157 @@ static void installAfterRemove(const char* error, const char* id, gboolean exist
 
 static void showInFiles(const char* path);
 
-static int chooseForTorrent(const PS5WKTorrent* t, int id)
+/* What the dialog's (and the page's) choices do to a torrent: NULL, or why not. */
+static const char* torrentAct(const PS5WKTorrent* t, int id)
 {
-    const char* why = NULL;
     const char* name = *t->name ? t->name : t->id;
+    gboolean one = t->files == 1 && *t->path;
+    gboolean complete = ps5wk_torrent_complete(t);
     switch (id) {
     case CB_INSTALL:
-        why = startTask("extract", "install", t->path, NULL, FALSE, NULL);
-        break;
     case CB_EXTRACT:
-        why = startTask("extract", NULL, t->path, NULL, FALSE, NULL);
-        break;
+        if (!complete || !one || !isArchiveName(t->path))
+            return "Only a finished torrent of one archive";
+        return startTask("extract", id == CB_INSTALL ? "install" : NULL, t->path, NULL, FALSE, NULL);
     case CB_INSTALL_FILE:
-        if (isImageName(t->path))
+        if (!complete || !one || !(isImageName(t->path) || isPkgName(t->path)))
+            return "Only a finished torrent of one image or package";
+        if (isImageName(t->path)) {
+            if (!ps5wk_torrents_enabled())
+                return "Turn torrents on first (Settings, Downloads): the torrent leaves the list before its image is installed";
             ps5wk_torrents_action(t->id, "remove", FALSE, installAfterRemove, g_strdup(t->path));
-        else
-            why = startTask("install", NULL, t->path, NULL, FALSE, NULL);
-        break;
+            return NULL;
+        }
+        return startTask("install", NULL, t->path, NULL, FALSE, NULL);
     case CB_STOP:
         ps5wk_torrents_action(t->id, "pause", FALSE, torrentActed, g_strdup_printf("Still seeding %s", name));
-        break;
+        return NULL;
     case CB_SEED:
         ps5wk_torrents_action(t->id, "resume", FALSE, torrentActed, g_strdup_printf("Not seeding %s", name));
-        break;
+        return NULL;
+    case CD_FORGET:
+        ps5wk_torrents_action(t->id, "remove", FALSE, torrentActed, g_strdup_printf("%s wasn't removed", name));
+        return NULL;
+    case CD_DELETE:
+        torrentSquare(t);
+        return NULL;
+    }
+    return "Not something a torrent does";
+}
+
+static int chooseForTorrent(const PS5WKTorrent* t, int id)
+{
+    switch (id) {
     case CD_SHOW:
         showInFiles(*t->path ? t->path : t->savePath);
         return BUI_CHOSEN_FILES;
     case CD_DETAILS:
         return BUI_CHOSEN_DETAILS;
+    case CB_INSTALL:
+    case CB_EXTRACT:
+    case CB_INSTALL_FILE:
+    case CB_STOP:
+    case CB_SEED:
     case CD_FORGET:
-        ps5wk_torrents_action(t->id, "remove", FALSE, torrentActed, g_strdup_printf("%s wasn't removed", name));
-        break;
-    case CD_DELETE:
-        torrentSquare(t);
-        break;
-    default:
-        return BUI_CHOSEN_STAY;
+    case CD_DELETE: {
+        const char* why = torrentAct(t, id);
+        if (why)
+            notice("%s", why);
+        return BUI_CHOSEN_CLOSE;
     }
-    if (why)
-        notice("%s", why);
-    return BUI_CHOSEN_CLOSE;
+    }
+    return BUI_CHOSEN_STAY;
+}
+
+/* The page's torrent actions (manage):
+ *   do=torrent&id=<hash>&act=pause|resume|recheck|stopseed|seed|remove|delete|extract|extract-install|install
+ *   do=magnet&magnet=<link>&dir=<folder>      add a magnet link
+ *   do=torrent-ask&ask=<n>&dir=<folder>        a magnet link a page opened: add it (no dir: not wanted)
+ *   do=torrent-url&url=<http(s) address>       download a .torrent (handed on when it's in)
+ *   do=torrent-settings&<name>=<value>...      ps5wk_torrents_set */
+static const char* manageTorrent(const char* action, GHashTable* params)
+{
+    if (!strcmp(action, "torrent-settings"))
+        return ps5wk_torrents_set(params);
+    if (!strcmp(action, "magnet") || !strcmp(action, "torrent-ask")) {
+        const char* dir = textParam(params, "dir");
+        const PS5WKTorrentAsk* a = NULL;
+        if (!strcmp(action, "torrent-ask")) {
+            const char* ask = textParam(params, "ask");
+            a = ask ? ps5wk_torrents_ask_find((unsigned)atoi(ask)) : NULL;
+            if (!a)
+                return "That magnet link was answered already";
+            if (!dir) {
+                ps5wk_torrents_ask_drop(a->id);
+                ps5wk_browser_downloads_changed();
+                updateManagerSnapshot();
+                return NULL;
+            }
+        }
+        if (!ps5wk_torrents_enabled())
+            return "Torrents are off (Settings, Downloads)";
+        const char* magnet = a ? a->magnet : textParam(params, "magnet");
+        if (!magnet || !ps5wk_torrents_is_magnet(magnet) || strlen(magnet) > 8192)
+            return "That isn't a magnet link";
+        if (!dir)
+            dir = settings.folder ? settings.folder : PS5WK_DOWNLOADS_DIR;
+        if (!folderAllowed(dir))
+            return "That folder isn't one the browser can use";
+        /* the same checks as a page's link (a hash the daemon can take) */
+        unsigned id = a ? a->id : ps5wk_torrents_ask(magnet);
+        if (!id)
+            return ps5wk_torrents_ask_count() >= 8 ? "Too many magnet links wait: answer those first" : "That magnet link has no info hash the torrent service can take";
+        const PS5WKTorrentAsk* asked = ps5wk_torrents_ask_find(id);
+        char* name = g_strdup(asked ? asked->name : "the torrent");
+        spike_log("[dl] page: a magnet link into %s", dir);
+        notice(ps5wk_torrents_running() ? "Adding %s…" : "Starting the torrent service for %s…", name);
+        ps5wk_torrents_add_magnet(magnet, dir, torrentAdded, name);
+        ps5wk_torrents_ask_drop(id);
+        ps5wk_browser_downloads_changed();
+        updateManagerSnapshot();
+        return NULL;
+    }
+    if (!strcmp(action, "torrent-url")) {
+        const char* url = textParam(params, "url");
+        if (!url || (g_ascii_strncasecmp(url, "http://", 7) && g_ascii_strncasecmp(url, "https://", 8)) || strlen(url) > 4096)
+            return "An http:// or https:// address";
+        WebKitWebView* view = ps5wk_browser_active_view();
+        if (!view)
+            return "The browser has no page to download it from";
+        spike_log("[dl] page: downloading a .torrent from %s", url);
+        WebKitDownload* download = webkit_web_view_download_uri(view, url);
+        if (download)
+            g_object_unref(download); /* download-started takes it */
+        return NULL;
+    }
+    if (strcmp(action, "torrent"))
+        return "do=torrent|magnet|torrent-ask|torrent-url|torrent-settings";
+    const PS5WKTorrent* t = ps5wk_torrents_find(textParam(params, "id"));
+    const char* act = textParam(params, "act");
+    if (!t)
+        return "No such torrent";
+    if (!act)
+        return "act=pause|resume|recheck|stopseed|seed|remove|delete|extract|extract-install|install";
+    /* off: only the jobs on its files (they don't need the torrent service) */
+    if (!ps5wk_torrents_enabled() && strcmp(act, "extract") && strcmp(act, "extract-install") && strcmp(act, "install"))
+        return "Torrents are off (Settings, Downloads)";
+    const char* name = *t->name ? t->name : t->id;
+    if (!strcmp(act, "pause") || !strcmp(act, "resume") || !strcmp(act, "recheck")) {
+        ps5wk_torrents_action(t->id, act, FALSE, torrentActed, g_strdup_printf("%s: %s", name, act));
+        return NULL;
+    }
+    static const struct {
+        const char* act;
+        int id;
+    } acts[] = { { "stopseed", CB_STOP }, { "seed", CB_SEED }, { "remove", CD_FORGET }, { "delete", CD_DELETE }, { "extract", CB_EXTRACT },
+        { "extract-install", CB_INSTALL }, { "install", CB_INSTALL_FILE } };
+    for (unsigned i = 0; i < G_N_ELEMENTS(acts); i++) {
+        if (!strcmp(act, acts[i].act)) {
+            spike_log("[dl] page: torrent %s: %s", t->id, act);
+            return torrentAct(t, acts[i].id);
+        }
+    }
+    return "act=pause|resume|recheck|stopseed|seed|remove|delete|extract|extract-install|install";
 }
 
 static int chooseForAsk(const PS5WKTorrentAsk* a, int id)
@@ -4854,11 +5036,13 @@ static int chooseForAsk(const PS5WKTorrentAsk* a, int id)
         notice(ps5wk_torrents_running() ? "Adding %s…" : "Starting the torrent service for %s…", name);
         ps5wk_torrents_add_magnet(a->magnet, dir, torrentAdded, name);
         ps5wk_torrents_ask_drop(a->id);
+        updateManagerSnapshot();
         ps5wk_browser_downloads_changed();
         return BUI_CHOSEN_MENU_CLOSE;
     }
     if (id == CD_DONT) {
         ps5wk_torrents_ask_drop(a->id);
+        updateManagerSnapshot();
         ps5wk_browser_downloads_changed();
         return BUI_CHOSEN_MENU_CLOSE;
     }
@@ -4873,6 +5057,7 @@ int ps5wk_downloads_choices_back(void)
         if (!a)
             return BUI_CHOSEN_CLOSE;
         ps5wk_torrents_ask_drop(a->id);
+        updateManagerSnapshot();
         ps5wk_browser_downloads_changed();
         return BUI_CHOSEN_MENU_CLOSE;
     }
@@ -5189,6 +5374,7 @@ void ps5wk_downloads_wind_down(void)
     ps5wk_dlservice_wind_down();
     saveNow();
     spike_log("[dl] wind-down: %u download%s saved as paused", paused, paused == 1 ? "" : "s");
+    ps5wk_torrents_wind_down();
 }
 
 /* ---------------------------------------------------------------- torrents */
@@ -5207,6 +5393,7 @@ static void torrentsChanged(void)
         g_ptr_array_unref(snapTorrentPaths);
     snapTorrentPaths = paths;
     g_mutex_unlock(&snapLock);
+    updateManagerSnapshot();
     ps5wk_browser_downloads_changed();
 }
 
@@ -5223,6 +5410,7 @@ gboolean ps5wk_downloads_magnet(const char* uri)
         notice(ps5wk_torrents_ask_count() >= 8 ? "Too many magnet links wait in Downloads: answer those first" : "That magnet link isn't one the torrent service can take");
         return TRUE;
     }
+    updateManagerSnapshot();
     ps5wk_browser_downloads_changed();
     for (unsigned i = 0; i < ps5wk_torrents_ask_count(); i++) {
         if (ps5wk_torrents_ask_at(i)->id == id) {

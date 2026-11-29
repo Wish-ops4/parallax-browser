@@ -65,6 +65,9 @@ gboolean ps5wk_downloads_choices_index(unsigned* index);
 /* What a row is, kept while rows come and go above it (g_free; NULL: no row). */
 char* ps5wk_downloads_row_key(unsigned index);
 gboolean ps5wk_downloads_square_needs_confirm(unsigned index);
+/* The row's text while Square waits for its second press (NULL: "delete
+ * the file"). */
+const char* ps5wk_downloads_armed_text(unsigned index);
 /* Square: cancel (running, paused: the .part goes), or delete the entry and
  * its file; clear a job; delete an unfinished download's files. */
 void ps5wk_downloads_square(unsigned index);

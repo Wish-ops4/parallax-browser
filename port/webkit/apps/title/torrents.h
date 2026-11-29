@@ -46,8 +46,31 @@ typedef struct {
  * loop whenever the list or the daemon's state changes. */
 void ps5wk_torrents_init(void (*changed)(void));
 /* The setting (on by default): off, a .torrent is saved like any other
- * file and a magnet link only says so. */
+ * file and a magnet link only says so; the daemon isn't started (a running
+ * one is asked to end) and its torrents wait. Any thread. */
 gboolean ps5wk_torrents_enabled(void);
+
+/* The settings (console-wide, /data/ps5webkit/torrents.ini; the daemon
+ * gets them each time the browser connects to it, and when they change),
+ * for the Settings page and /dlm, with what the daemon said last:
+ * {"enabled","keepRunning","downloadLimit","uploadLimit" (KiB/s, 0 none),
+ * "seed","seedRatio" (0: no limit),"seedMinutes" (0: no limit),"dht",
+ * "upnp","encryption" ("enabled" "forced" "disabled"),"games" (while
+ * a game runs: "slow" "pause" "on"),"peerPort" (0: the daemon's own),
+ * "service":{"inBuild","running","starting","apiPort","peerPort",
+ * "dhtNodes","version","game" (the app in front, or null)}}. Any thread
+ * (g_free). */
+char* ps5wk_torrents_settings_json(void);
+/* Changes those named in params (the same names; bools 1/0): NULL, or why
+ * not (nothing changed then). */
+const char* ps5wk_torrents_set(GHashTable* params);
+/* The browser's default download folder (this PS5 user's, or the one
+ * chosen): the daemon's save_path, where torrents added from its LAN page
+ * go. Main thread. */
+void ps5wk_torrents_set_folder(const char* dir);
+/* The browser is closing: with "keep running" off (or torrents off), the
+ * daemon is asked to end (its torrents carry on at the next start). */
+void ps5wk_torrents_wind_down(void);
 /* A magnet: address. */
 gboolean ps5wk_torrents_is_magnet(const char* uri);
 

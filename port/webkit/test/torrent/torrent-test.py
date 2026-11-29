@@ -105,8 +105,9 @@ def wait_for(what, fn, timeout):
 
 
 class Daemon:
-    def __init__(self, name, idle, **settings):
+    def __init__(self, name, idle, args=(), **settings):
         self.name = name
+        self.args = list(args)
         self.dir = os.path.join(WORK, name)
         self.idle = idle
         self.proc = None
@@ -126,7 +127,7 @@ class Daemon:
         except FileNotFoundError:
             pass
         self.out = open(os.path.join(WORK, self.name + ".out"), "a")
-        self.proc = subprocess.Popen([BIN, "--dir", self.dir, "--idle", str(self.idle)] + DEBUG,
+        self.proc = subprocess.Popen([BIN, "--dir", self.dir, "--idle", str(self.idle)] + self.args + DEBUG,
                                      stdout=self.out, stderr=subprocess.STDOUT)
         return self
 
@@ -161,10 +162,10 @@ class Daemon:
         except FileNotFoundError:
             return ""
 
-    def request(self, method, path, body=None, token=True, headers=None, host=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+    def request(self, method, path, body=None, token=True, headers=None, host=None, addr="127.0.0.1"):
+        conn = http.client.HTTPConnection(addr, self.port, timeout=15)
         conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
-        conn.putheader("Host", host if host is not None else f"127.0.0.1:{self.port}")
+        conn.putheader("Host", host if host is not None else f"{addr}:{self.port}")
         if token:
             conn.putheader("X-PS5WK-Token", self.token if token is True else token)
         for k, v in (headers or {}).items():
@@ -216,6 +217,7 @@ def main():
     open(tpath, "wb").write(torrent)
     want = tree_hashes(src)
 
+    tight = None
     seeder = Daemon("seeder", idle=60, seed_ratio=0, seed_minutes=0, upload_limit=1500000).start()
     leech = Daemon("leech", idle=4)
     try:
@@ -226,9 +228,13 @@ def main():
         magnet(seeder, leech, ih, want)
         seeder_checks(seeder, ih)
         client(seeder, ih)
+        lan(seeder, ih)
+        tight = Daemon("tight", idle=30, args=["--free-mb", "100"])
+        hardening(tight, tpath, ih)
     finally:
-        for d in (leech, seeder):
-            d.stop(signal.SIGKILL)
+        for d in (leech, seeder, tight):
+            if d:
+                d.stop(signal.SIGKILL)
     print(f"{passes} passed, {fails} failed")
     if fails:
         for d in (seeder, leech):
@@ -239,7 +245,8 @@ def main():
 
 def api_basics(d):
     status, j, _ = d.get("/api/status", token=False)
-    check("status without the token says only what it is", status == 200 and j == {"app": "parallax-torrent", "version": "1"}, j)
+    check("status without the token says only what it is (and how the LAN page is let in)",
+          status == 200 and set(j) == {"app", "version", "lan"} and j["app"] == "parallax-torrent" and set(j["lan"]) == {"listening", "off", "pin"}, j)
     status, j, _ = d.get("/api/status")
     check("status with the token", status == 200 and j.get("api_port") == d.port and j.get("only_copy") is True, j)
     check("the token file is 32 hex digits, 0644", len(d.token) == 32 and oct(os.stat(os.path.join(d.dir, "token")).st_mode & 0o777) == "0o644")
@@ -271,6 +278,14 @@ def api_basics(d):
     check("an unknown setting: 400", d.post("/api/settings", {"bogus": 1})[0] == 400)
     check("a bad setting: 400", d.post("/api/settings", {"seed_ratio": -1, "dht": False})[0] == 400)
     check("nothing changes after a bad setting", d.get("/api/settings")[1] == before)
+    # the peer port: one set by hand, then 0 (a new one at random, as the browser's "back to a random one")
+    status, j, _ = d.post("/api/settings", {"peer_port": 45999})
+    check("a peer port set by hand", status == 200 and j.get("peer_port") == 45999, j)
+    status, j, _ = d.post("/api/settings", {"peer_port": 0})
+    port = j.get("peer_port", 0) if status == 200 else 0
+    check("peer port 0: a new one at random", 20000 <= port <= 60000 and port != 45999 and not 52370 <= port <= 52373, j)
+    check("a peer port below 1025: 400", d.post("/api/settings", {"peer_port": 80})[0] == 400)
+    d.post("/api/settings", {"peer_port": before["peer_port"]})
     check("an id that isn't one: 404", d.get("/api/torrent/xyz")[0] == 404)
     check("a torrent that isn't there: 404", d.post("/api/torrent/" + "a" * 40 + "/pause")[0] == 404)
 
@@ -473,6 +488,107 @@ def client(seeder, ih):
     check("client: ... and it never got the token", len(got) == 1 and "x-ps5wk-token" not in got[0].lower(), got)
     open(os.path.join(other, "port"), "w").write(f"{free_port()}\n")
     check("client: a stale port file: nothing answers", run(other, "connect") == ["connect: nothing answers on its port"])
+
+
+def lan_address():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))  # no packet: the route's source address
+        return s.getsockname()[0]
+    finally:
+        s.close()
+
+
+def lan(d, ih):
+    """Phase 5: the LAN page, under the link server's files (push-pin.txt, push-off) in the
+    folder above the state folder (WORK here)."""
+    addr = lan_address()
+    pin_file, off_file = os.path.join(WORK, "push-pin.txt"), os.path.join(WORK, "push-off")
+    for f in (pin_file, off_file):
+        if os.path.exists(f):
+            os.unlink(f)
+    time.sleep(2.2)  # the daemon looks at them at most every 2 s
+
+    def from_lan(method, path, body=None, pin=None, headers=None, host=None):
+        h = dict(headers or {})
+        if pin is not None:
+            h["X-PS5-PIN"] = pin
+        return d.request(method, path, body, token=False, headers=h, host=host, addr=addr)
+
+    status, _, hdrs = from_lan("GET", "/")
+    check("lan: the page", status == 200 and hdrs.get("Content-Type", "").startswith("text/html"), (status, hdrs))
+    status, j, _ = from_lan("GET", "/api/status")
+    check("lan: /api/status says it listens, no PIN", status == 200 and j["lan"] == {"listening": True, "off": False, "pin": False} and "torrents" not in j, j)
+    status, j, _ = from_lan("GET", "/api/torrents")
+    check("lan: no PIN set: refused", status == 403 and "no PIN" in j["error"] and j["pin"] is False, (status, j))
+    open(pin_file, "w").write("4821\n")
+    time.sleep(2.2)
+    status, j, _ = from_lan("GET", "/api/torrents")
+    check("lan: a PIN set: asked for", status == 403 and j["error"] == "PIN needed" and j["pin"] is True, (status, j))
+    status, j, _ = from_lan("GET", "/api/torrents", pin="4821")
+    check("lan: the PIN in X-PS5-PIN", status == 200 and [t["id"] for t in j["torrents"]] == [ih], (status, j))
+    status, j, _ = from_lan("GET", "/api/torrents?pin=4821")
+    check("lan: the PIN in ?pin=", status == 200, (status, j))
+    status, j, _ = from_lan("GET", "/api/status", pin="4821")
+    check("lan: the full status with the PIN", status == 200 and "torrents" in j, j)
+    status, j, _ = d.get("/api/torrents", token=False, headers={"X-PS5-PIN": "4821"})
+    check("loopback: the PIN isn't enough (a web page in the browser)", status == 403, (status, j))
+    check("lan: another site's Origin: refused", from_lan("GET", "/api/torrents", pin="4821", headers={"Origin": "http://evil.example"})[0] == 403)
+    check("lan: a rebinding Host: refused", from_lan("GET", "/api/torrents", pin="4821", host="evil.example.com")[0] == 403)
+    check("lan: its own Origin: fine", from_lan("GET", "/api/torrents", pin="4821", headers={"Origin": f"http://{addr}:{d.port}"})[0] == 200)
+    check("lan: no CORS preflight", from_lan("OPTIONS", "/api/add", headers={"Origin": f"http://{addr}:{d.port}"})[0] == 405)
+    status, j, _ = from_lan("POST", "/api/add", {"path": "/etc/passwd"}, pin="4821")
+    check("lan: no adding by a path", status == 403, (status, j))
+    status, j, _ = from_lan("POST", "/api/add", {"magnet": "magnet:?xt=urn:btih:" + "ab" * 20, "save_path": "/etc"}, pin="4821")
+    check("lan: no save path off the drives", status == 403, (status, j))
+    check("lan: no /api/quit", from_lan("POST", "/api/quit", {}, pin="4821")[0] == 403 and d.alive())
+    status, j, _ = from_lan("POST", "/api/settings", {"peer_port": 45000}, pin="4821")
+    check("lan: the peer port is the PS5's", status == 403, (status, j))
+    status, j, _ = from_lan("POST", "/api/settings", {"upload_limit": 123456, "games": "pause"}, pin="4821")
+    check("lan: speed and games settings", status == 200 and j["upload_limit"] == 123456 and j["games"] == "pause", (status, j))
+    d.post("/api/settings", {"upload_limit": 0, "games": "slow"})
+    for _ in range(5):
+        from_lan("GET", "/api/torrents", pin="0000")
+    status, j, _ = from_lan("GET", "/api/torrents", pin="4821")
+    check("lan: five wrong PINs: a minute's wait", status == 403 and "too many" in j["error"] and "five wrong PINs" in d.log(), (status, j))
+    check("loopback: the token still works meanwhile", d.get("/api/torrents")[0] == 200)
+    open(off_file, "w").write("")
+    time.sleep(2.2)
+    status, j, _ = from_lan("GET", "/api/status")
+    check("lan: push-off made later: says so", status == 200 and j["lan"]["off"] is True, j)
+    for f in (pin_file, off_file):
+        os.unlink(f)
+
+
+def hardening(d, tpath, ih):
+    """Phase 4: no space (--free-mb), and a game in front (the debug-app file)."""
+    d.start()
+    dl = os.path.join(WORK, "tight-dl")
+    status, j, _ = d.post("/api/add", {"path": tpath, "save_path": dl})
+    check("space: added", status == 200, j)
+    r = wait_for("paused for space", lambda: (lambda r: r if r and r["state"] == "paused" and r["error"] else None)(d.row(ih)), 15)
+    check("space: 100 MB free (128 MB kept free): paused, and why", r is not None and r["error"].startswith("Not enough space"), r)
+    check("space: in the log", "paused: Not enough space" in d.log())
+    status, _, _ = d.post(f"/api/torrent/{ih}/resume")
+    time.sleep(2.5)
+    r = d.row(ih)
+    check("space: resumed with no more room: paused again", status == 200 and r and r["state"] == "paused" and r["error"].startswith("Not enough space"), r)
+    # a game in front: slowed down, then at full speed again
+    status, j, _ = d.get("/api/status")
+    check("games: none at first", status == 200 and j.get("game") is None and j.get("games") == "slow", j)
+    open(os.path.join(d.dir, "debug-app"), "w").write("PPSA01234\n")
+    j = wait_for("the game seen", lambda: (lambda j: j if j.get("game") == "PPSA01234" else None)(d.get("/api/status")[1]), 15)
+    check("games: a game in front is seen", j is not None, j)
+    check("games: torrents slow down (log)", "PPSA01234 is running: torrents slow down" in d.log())
+    status, j, _ = d.post("/api/settings", {"games": "pause"})
+    check("games: the setting (pause)", status == 200 and j.get("games") == "pause", j)
+    check("games: a bad value: 400", d.post("/api/settings", {"games": "fast"})[0] == 400)
+    os.unlink(os.path.join(d.dir, "debug-app"))
+    j = wait_for("the game gone", lambda: (lambda j: j if "game" in j and j["game"] is None else None)(d.get("/api/status")[1]), 15)
+    check("games: the game ended", j is not None and "PPSA01234 has ended" in d.log(), j)
+    d.post("/api/settings", {"games": "slow"})
+    status, _, _ = d.post("/api/quit")
+    check("tight: ends", d.wait_exit(30) == 0)
 
 
 def seeder_checks(seeder, ih):

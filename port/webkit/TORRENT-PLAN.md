@@ -4,7 +4,10 @@ Status: phases 0 and 1 done (2026-11-29): the daemon is built and tested on
 the Mac and the console. Phase 2's first pass works on the console: a
 `.torrent` from a page to an installed app, and a magnet link, each going
 on with the browser closed (results below). Left in phase 2: the checks
-listed under "Not checked on the console yet", and the log watch.
+listed under "Not checked on the console yet" (now only the 503), and the
+log watch. Phase 3 (the settings, `/dlm`, quit on close) and phase 5 (the
+LAN page) are done and checked on the console; phase 4 is done but for
+exFAT on USB, which needs a drive to measure (2026-11-29, results below).
 
 ## Goal
 
@@ -467,25 +470,88 @@ Each phase ends with a check on the console. Times are rough.
     started it runs (its stdout is that elfldr connection). `torrent.log`
     has everything.
 - **Not checked on the console yet:**
-  - The daemon started at browser open because of unfinished torrents in
-    `torrents.json`. Each time, the daemon was still running.
-  - The 503 while it ends.
-  - Stop seeding, Seed again, and Square on a complete torrent.
-  - The details card.
-  - A `.torrent` with the "ask where" setting off.
+  - ~~The daemon started at browser open because of unfinished torrents in
+    `torrents.json`~~: checked in phase 3 (keep running off, the browser
+    closed and opened again: started 5 s after, answered in 0.5 s).
+  - The 503 while it ends (the window is a moment: with no torrents
+    left, saving takes milliseconds).
+  - ~~Stop seeding, Seed again~~ (phase 3, from `/dlm`: the same code as
+    the TV dialog's), ~~and Square on a complete torrent~~ (the menu, by
+    the browser API's buttons: armed, then its files deleted).
+  - ~~The details card~~ (R2: folder, size, files, state, peers, shared,
+    added and done, info hash).
+  - ~~A `.torrent` with the "ask where" setting off~~ (from `/dlm`'s Add:
+    saved at once, handed on, the daemon started again after it had ended
+    itself, and the torrent finished from the web seed).
 - **Left for phase 3:**
   - The Torrents setting (`ps5wk_torrents_enabled()` is always on for
     now).
   - The `/dlm` page.
   - `/api/quit` when keeping torrents running is off.
-- **For phase 5:** the `debug-lan` file works in a release build too (still
-  with the token). Make it a development build's only, or drop it once the
-  LAN page is there.
+- **For phase 5:** ~~the `debug-lan` file works in a release build too~~:
+  dropped, the LAN page took its place.
 
 ### 3. The download manager page and settings (a few days)
 
 - The page's torrent rows and "Add a magnet link", the settings, and
   `/api/quit` on close when keeping torrents running is off.
+
+**Done (2026-11-29):**
+
+- **The settings** (`torrents.c`; Settings, Downloads, "Torrents", and
+  `/dlm`'s Settings tab): Torrents on or off, keep going when the browser
+  closes, download and upload speed (all torrents together), seeding (a
+  ratio of 0.5, 1 or 2, none, or don't seed) and seeding time (1 hour to a
+  week, or none), DHT, UPnP and NAT-PMP, encryption (preferred, required,
+  off) and the peer port (one typed, or back to a random one). The panel
+  also shows whether the service runs, its peer port and DHT nodes.
+  - They are the console's, not a PS5 user's: `/data/ps5webkit/torrents.ini`.
+  - "Torrents" and "keep going" are the browser's. The rest are the
+    daemon's own (`settings.json`), which its LAN page (phase 5) can
+    change too. A change made in the browser is marked pending and sent
+    when the daemon next answers (at once if it runs). With nothing
+    pending, the browser takes the daemon's values each time it connects,
+    and every 5 s while the settings are shown.
+  - The peer port refuses ours and the other homebrew's ports (*Ports*).
+    `peer_port: 0` makes the daemon pick a new one at random (new in the
+    daemon's API).
+  - Off: the daemon is asked to end (its torrents wait in `torrents.json`),
+    magnet links say torrents are off, a `.torrent` is saved as a file,
+    nothing starts the daemon and the page refuses what needs it. On
+    again: started if there is work, as when the browser opens.
+  - Keep going off: `ps5wk_downloads_wind_down` sends `/api/quit`. The
+    torrents carry on at the next browser start (the 5-second look).
+- **`/dlm`** (the phone's page, `parallax://downloads` on the TV):
+  - "Add a torrent": a magnet link, with the folder (the default, this
+    user's Downloads or a favourite), or an `http(s)` address of a
+    `.torrent`, which downloads like a link and is handed on.
+  - Magnet links a page opened ("Add this torrent?") as cards too: add
+    into a folder, or not.
+  - The torrents, with what the TV offers: pause, resume, check the files,
+    remove (files kept) and cancel (files deleted) with a second press;
+    when complete, unpack and install, unpack, install (a package or an
+    image), stop seeding or seed again, show in Files, remove, delete.
+  - `do=torrent|magnet|torrent-ask|torrent-url|torrent-settings` in
+    `downloads.c` (`manageTorrent`); `/dlm.json` has `torrents`,
+    `torrentAsks`, `torrentService` and `torrentSettings`.
+- **The address bar:** a typed `magnet:?` link (or one sent from a phone)
+  goes to "Add this torrent?", not to a search.
+- **Console** (through the link server with a PIN, and screenshots):
+  - The settings change the daemon at once ("settings changed" in its log),
+    refusals say why (a taken port, a port below 1025, a bad ratio).
+  - Keep going off: closing the browser ended the daemon ("asked to
+    (/api/quit)"). Opening it again started it from `torrents.json`.
+  - Peer port 41739 → 45678 (typed) → 53663 (back to random); UPnP mapped
+    it on the router.
+  - Torrents off: the daemon ended, a magnet link was refused, the page
+    said so; on again: the daemon started.
+  - A magnet link added from the page, then cancelled with its files; one
+    typed in the address bar opened "Add this torrent?", and the page
+    answered it.
+  - The daemon's own settings changed while it was down (`settings.json`
+    by FTP): the browser took them when it connected. A change made while
+    it was down was sent when it started.
+  - Both pages' scripts pass `node --check`; the Mac tests: 82.
 
 ### 4. Hardening (a week, depending on what the measurements show)
 
@@ -503,6 +569,35 @@ Each phase ends with a check on the console. Times are rough.
   are unfinished torrents.
 - Incoming connections: UPnP, and a note for people who forward the port by
   hand.
+
+**So far (2026-11-29):**
+
+- **Free space (done):** the daemon pauses a downloading torrent that the
+  drive can't hold the rest of (its free space less 128 MiB kept free),
+  with why as its error ("Not enough space: it needs 2.1 GB more, the drive
+  has 900 MB free"). The browser shows it as failed with that text, and
+  Retry resumes it, which checks again at once. Checked when a torrent is
+  added, when its metadata comes, when it's resumed and every 10 s. Mac
+  tests: `--free-mb` gives every drive that much.
+- **Games (done):** a thread of the daemon's asks every 10 s which big app
+  is running (`sceLncUtilGetAppIdOfRunningBigApp`, as the launcher's
+  `status`; `libSceSystemService`). Any but the browser: the "games"
+  setting (Settings, "While a game is running") slows torrents down
+  (1 MiB/s down, 64 KiB/s up, 30 connections at most, or less if the
+  user's limits are lower; the default), pauses them all, or lets them
+  carry on. `/api/status` has `game`, and the settings say it. On the
+  console: the GL probe title (PPSA99016) opened with the browser closed:
+  "PPSA99016 is running: torrents slow down", then "has ended: torrents at
+  full speed again" when it was closed. Mac tests: the `debug-app` file.
+- **Rest mode and restart:** nothing more was needed. The browser starts
+  the daemon when it opens and `torrents.json` has work (checked in phase
+  3).
+- **Incoming connections:** UPnP mapped the peer port on this router (TCP
+  and UDP, in the log). The Peer port setting's help says to forward it by
+  hand if UPnP doesn't.
+- **Not done: exFAT USB.** It needs a USB drive on the console to measure
+  (there was none). Until then a torrent saved to an exFAT drive writes
+  pieces where they fall.
 
 ### 5. The LAN page (a few days)
 
@@ -542,6 +637,51 @@ the browser is closed.
   `Origin` of another site and a rebinding `Host` (refused), and the page
   in Safari and Chrome. On the console, the page from a phone with the
   browser closed.
+
+**Done (2026-11-29):**
+
+- **One change from the above: no PIN, no LAN.** `/dlm` on the link server
+  doesn't give the LAN its data or actions without a PIN (it says "needs a
+  PIN from another device"), so the premise above was wrong. The daemon
+  does the same: without `push-pin.txt` the LAN gets the page and
+  `/api/status` only, and the page explains how to set a PIN. Five wrong
+  PINs from an address and it waits a minute.
+- **The page** (`apps/torrent/lanpage.hpp`, at `GET /`): the torrents with
+  progress, rates, peers and their files (and trackers); pause, resume,
+  check the files, stop seeding or seed again, remove (files kept) and
+  delete, each removal with a second press; add a magnet link or a
+  `.torrent` file (sent as base64); speeds, seeding and the games setting.
+  It polls once a second while visible; when the daemon stops answering it
+  says why it may have ended and links `/dlm` (which starts it). No URL
+  adding: the daemon has no HTTP client of its own (the browser's `/dlm`
+  takes `.torrent` addresses).
+- **What the LAN may do:** no `/api/quit`, no adding by a path on the
+  console, save paths only on the drives (`/data`, `/mnt/usbN`,
+  `/mnt/extN`), and only the speed, seeding and games settings. The token
+  still works from loopback; the PIN alone doesn't (a page in the browser).
+- **Files:** `push-off` at start: loopback only; made later: the LAN is
+  refused. `push-pin.txt` is read again when it changes (looked at every
+  2 s at most). They're in the folder above the state folder (`--data` on
+  the Mac).
+- **Where torrents go:** the browser keeps the daemon's `save_path` at its
+  default download folder (this user's, or the one chosen), so torrents
+  added from the page land with the rest.
+- **Finding it:** Settings, Downloads, "From a phone or computer" gives
+  `http://<PS5>:9041/` while the daemon runs (or says a PIN is needed), and
+  `/dlm`'s Settings tab links it when opened from another device. The
+  start page's QR card doesn't show it (yet).
+- **Mac:** 20 checks in `torrent-test.py` (`lan`), from the Mac's own LAN
+  address: the page, no PIN, the PIN in the header and in `?pin=`,
+  loopback with a PIN but no token refused, another site's `Origin` and a
+  rebinding `Host` refused, no preflight, the LAN limits, the wrong-PIN
+  wait, `push-off` made later. 113 checks in all.
+- **Console:** from the Mac with curl (PIN needed, then the list, the
+  settings, deleting a torrent with its files), and the page in Chrome
+  (headless, 375 px in a frame and 500 px) against the console: the list,
+  the settings, the PIN from the address. The PS5's own browser can't
+  open it by the console's LAN address: the network process refuses web
+  content that tries (*Connections to the console itself* in the README),
+  which is as it should be. Safari not tried.
 
 ### 6. Later, if wanted
 

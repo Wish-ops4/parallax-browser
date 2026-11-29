@@ -253,6 +253,10 @@ static char* uriFromInput(const char* text)
         return NULL;
     if (strstr(text, "://") || !strncmp(text, "about:", 6) || !strncmp(text, "data:", 5))
         return g_strdup(text);
+    /* a magnet link (typed, or sent from a phone): the navigation goes to
+     * "Add this torrent?" (browserui.c onDecidePolicy), not to a search */
+    if (!g_ascii_strncasecmp(text, "magnet:?", 8) && !strchr(text, ' '))
+        return g_strdup(text);
     if (!strchr(text, ' ') && strchr(text, '.'))
         return g_strdup_printf("https://%s", text);
     char* query = g_uri_escape_string(text, NULL, FALSE);

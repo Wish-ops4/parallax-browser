@@ -1718,6 +1718,47 @@ and the PS5 sent the 50 MB file back at 0.2 MB/s), so the download path's
 own ceiling wasn't reached. Not checked yet: the pad on the TV (the list,
 focus, X/Square/R2), the phone page in a real phone browser, a PIN set.
 
+### Torrents (2026-11-29)
+
+`.torrent` files and `magnet:` links download in a daemon of their own,
+`parallax-torrent.elf` (libtorrent-rasterbar 2.0.16; `apps/torrent`,
+[TORRENT-PLAN.md](TORRENT-PLAN.md)), which keeps going with the browser
+closed and ends itself once nothing is left to do.
+
+- **Starting it:** the browser sends it to elfldr from `/app0` when a
+  torrent is added, or 5 s after the browser opens when `torrents.json`
+  shows torrents with work left (`apps/title/torrents.c`). It answers on
+  127.0.0.1:9041 (to 9049; the port is in `/data/ps5webkit/torrent/port`)
+  behind a token in `torrent/token`.
+- **Adding:** a `.torrent` a page sends (its type, or a path ending in
+  `.torrent`) is saved as a download, then handed to the daemon, its files
+  into the download's folder. A `magnet:` link (a page's, typed in the
+  address bar, or sent from a phone) opens "Add this torrent?". `/dlm`
+  takes a magnet link or a `.torrent`'s address.
+- **The list:** torrent rows in Downloads (Options, then R1) and on `/dlm`:
+  X pauses or resumes (on a finished one, its dialog: unpack and install,
+  install, stop seeding or seed again, show in Files...), Square cancels
+  and deletes (a second press), R2 shows the details.
+- **Settings** (Settings, Downloads, "Torrents"; `/dlm`'s Settings):
+  torrents on or off, keep going when the browser closes, speed limits,
+  seeding ratio and time, what to do while a game runs (slow down, the
+  default; pause; carry on), DHT, UPnP, encryption, the peer port. They
+  are the console's: `/data/ps5webkit/torrents.ini`, and the daemon's own
+  `torrent/settings.json`.
+- **Space:** a torrent the drive can't hold the rest of (with 128 MiB kept
+  free) is paused with "Not enough space" until it is resumed.
+- **From a phone or computer:** the daemon's own page,
+  `http://<PS5>:9041/`, for while the browser is closed: the torrents,
+  adding magnet links and `.torrent` files, speeds and seeding. It follows
+  the link server's files: it needs the PIN in `push-pin.txt` (without
+  one it refuses, as `/dlm` does), and `push-off` keeps it on loopback.
+  Five wrong PINs from an address and it waits a minute. The browser's
+  own pages can't reach it (*Connections to the console itself*).
+- **Tests:** `test/torrent/torrent-test.sh` (two daemons on the Mac, 113
+  checks: downloading, seeding limits, the ending, magnet links, the C
+  client, the LAN rules, space and games); `test/torrent/serve-e2e.py`
+  serves a page with a `.torrent` and a magnet link for the console.
+
 ## Connections to the console itself (patch 0107, 2026-11-10)
 
 Web content can't connect to the PS5 itself. The jailbreak's services listen

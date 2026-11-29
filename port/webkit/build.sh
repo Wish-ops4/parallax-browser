@@ -374,7 +374,7 @@ step_torrent() {
           objs+=("$out/$f.o")
       done
       prospero-clang++ -nostdlib++ -Wl,--gc-sections -o "$out/parallax-torrent.elf" "${objs[@]}" \
-          -L"$SYSROOT/lib" -ltorrent-rasterbar -lssl -lcrypto \
+          -L"$SYSROOT/lib" -ltorrent-rasterbar -lssl -lcrypto -lSceSystemService \
           -lps5compat -Wl,--wrap=readlink,--wrap=eaccess,--wrap=faccessat,--wrap=link,--wrap=symlink,--wrap=ppoll,--wrap=openat,--wrap=fstatat,--wrap=unlinkat,--wrap=utimensat \
           "$LIBCXX/lib/libc++.a" "$LIBCXX/lib/libc++abi.a" "$LIBCXX/lib/libunwind.a" -pthread ) || return 1
     # The C++ runtime must be ours, not imported from the system.
