@@ -6,11 +6,11 @@
  * the header (16 KiB), the body (16 MiB: a big .torrent in base64), the
  * number of connections and the time a connection may take (15 s).
  *
- * The LAN can't crowd out the browser: loopback has 32 connections of its
- * own, the LAN 16 (4 from one address), and a LAN request has 5 s for its
- * header. Its body is only read once the gate (the daemon's PIN check,
- * from the header alone) lets it in: then it has 120 s, and the LAN's
- * bodies together are held to 32 MiB.
+ * The daemon listens on 127.0.0.1 only. The server keeps its limits for
+ * another address all the same (from when the daemon had a LAN page): 16
+ * connections (4 from one address), 5 s for a header, a body only once
+ * the gate lets it in (the daemon's lets none), then 120 s and 32 MiB for
+ * all of them together; loopback has 32 connections of its own.
  */
 #pragma once
 

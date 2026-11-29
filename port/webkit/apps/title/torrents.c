@@ -82,8 +82,7 @@ static char lastLine[200]; /* the daemon's last output line (why it ended) */
 
 /* The browser's torrent settings: the console's, not a PS5 user's (one
  * daemon for them all), in /data/ps5webkit/torrents.ini. Those the daemon
- * uses are its own (settings.json), which its LAN page can change too: a
- * change made here is sent to it (when it next answers, if it isn't
+ * uses are its own (settings.json): a change made here is sent to it (when it next answers, if it isn't
  * running: "pending"), and otherwise the browser takes what the daemon has
  * each time it connects and while the settings are shown. "Torrents" and
  * "keep running" are the browser's alone. */
@@ -120,8 +119,6 @@ static struct {
     int apiPort, peerPort, dhtNodes;
     char version[32];
     char game[32]; /* the app in front the daemon slows down for: "" none */
-    gboolean lan;  /* its LAN page is reachable (no push-off at its start) */
-    gboolean lanPin; /* and a PIN is set (the page works) */
     gint64 at; /* monotonic us */
 } service;
 
@@ -453,9 +450,6 @@ static void readStatus(PS5TorrentConn* conn)
         service.dhtNodes = (int)mj_number(j, "dht_nodes", 0);
         snprintf(service.version, sizeof service.version, "%s", mj_string(j, "version") ? mj_string(j, "version") : "");
         snprintf(service.game, sizeof service.game, "%s", mj_string(j, "game") ? mj_string(j, "game") : "");
-        const MJ* lan = mj_get(j, "lan");
-        service.lan = lan && mj_bool(lan, "listening") && !mj_bool(lan, "off");
-        service.lanPin = lan && mj_bool(lan, "pin");
     }
     service.at = g_get_monotonic_time();
     g_mutex_unlock(&settingsLock);
@@ -521,8 +515,8 @@ static void pushSettings(PS5TorrentConn* conn)
         readStatus(conn);
 }
 
-/* Nothing pending here: the daemon's settings (its LAN page may have
- * changed them) become the browser's. */
+/* Nothing pending here: the daemon's settings (settings.json, which can
+ * be newer than torrents.ini) become the browser's. */
 static void adoptSettings(PS5TorrentConn* conn)
 {
     char* body = NULL;
@@ -569,8 +563,8 @@ static void adoptSettings(PS5TorrentConn* conn)
         int peerPort = (int)mj_number(j, "peer_port", 0);
         if ((settings.folder[0] && savePath && strcmp(savePath, settings.folder))
             || (settings.peerPort && peerPort && peerPort != settings.peerPort)) {
-            /* where torrents added from its LAN page go (the browser's
-             * folder), and a port set here (its settings.json lost): ours */
+            /* its save path (the browser's folder) and a port set here
+             * (its settings.json lost): ours */
             settings.pending = TRUE;
             settingsSerial++;
         }
@@ -1046,7 +1040,6 @@ char* ps5wk_torrents_settings_json(void)
     if (service.known) {
         g_string_append_printf(out, ",\"apiPort\":%d,\"peerPort\":%d,\"dhtNodes\":%d,\"version\":", service.apiPort, service.peerPort, service.dhtNodes);
         appendString(out, service.version);
-        g_string_append_printf(out, ",\"lan\":%s,\"lanPin\":%s", service.lan ? "true" : "false", service.lanPin ? "true" : "false");
         g_string_append(out, ",\"game\":");
         if (*service.game)
             appendString(out, service.game);
@@ -1110,14 +1103,6 @@ gboolean ps5wk_torrents_is_magnet(const char* uri)
 gboolean ps5wk_torrents_running(void)
 {
     return running;
-}
-
-int ps5wk_torrents_lan_port(void)
-{
-    g_mutex_lock(&settingsLock);
-    int port = running && service.known && service.lan ? service.apiPort : 0;
-    g_mutex_unlock(&settingsLock);
-    return port;
 }
 
 gboolean ps5wk_torrents_starting(void)

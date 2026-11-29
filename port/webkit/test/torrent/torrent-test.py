@@ -237,7 +237,7 @@ def main():
         magnet(seeder, leech, ih, want)
         seeder_checks(seeder, ih)
         client(seeder, ih)
-        lan(seeder, ih)
+        loopback_only(seeder)
         oddities(seeder)
         hybrid(seeder)
         # future_setting: a newer version's key in settings.json
@@ -257,8 +257,8 @@ def main():
 
 def api_basics(d):
     status, j, _ = d.get("/api/status", token=False)
-    check("status without the token says only what it is (and how the LAN page is let in)",
-          status == 200 and set(j) == {"app", "version", "lan"} and j["app"] == "parallax-torrent" and set(j["lan"]) == {"listening", "off", "pin"}, j)
+    check("status without the token says only what it is",
+          status == 200 and set(j) == {"app", "version"} and j["app"] == "parallax-torrent", j)
     status, j, _ = d.get("/api/status")
     check("status with the token", status == 200 and j.get("api_port") == d.port and j.get("only_copy") is True, j)
     check("the token file is 32 hex digits, 0644", len(d.token) == 32 and oct(os.stat(os.path.join(d.dir, "token")).st_mode & 0o777) == "0o644")
@@ -540,141 +540,25 @@ def lan_address():
         s.close()
 
 
-def lan(d, ih):
-    """Phase 5: the LAN page, under the link server's files (push-pin.txt, push-off) in the
-    folder above the state folder (WORK here)."""
+def loopback_only(d):
+    """The API listens on 127.0.0.1 only: a phone or a computer goes through the
+    browser's link server (Downloads, with its PIN). It had a LAN page of its
+    own (TORRENT-PLAN.md phase 5), dropped."""
     addr = lan_address()
-    pin_file, off_file = os.path.join(WORK, "push-pin.txt"), os.path.join(WORK, "push-off")
-    for f in (pin_file, off_file):
-        if os.path.exists(f):
-            os.unlink(f)
-    time.sleep(2.2)  # the daemon looks at them at most every 2 s
-
-    def from_lan(method, path, body=None, pin=None, headers=None, host=None):
-        h = dict(headers or {})
-        if pin is not None:
-            h["X-PS5-PIN"] = pin
-        return d.request(method, path, body, token=False, headers=h, host=host, addr=addr)
-
-    def raw_lan(data, shut=False, wait=3):
-        s = socket.create_connection((addr, d.port), timeout=wait)
-        s.sendall(data)
-        if shut:
-            s.shutdown(socket.SHUT_WR)
-        got = b""
-        try:
-            while True:
-                c = s.recv(65536)
-                if not c:
-                    break
-                got += c
-        except OSError:
-            pass
-        s.close()
-        return got
-
-    status, _, hdrs = from_lan("GET", "/")
-    check("lan: the page", status == 200 and hdrs.get("Content-Type", "").startswith("text/html"), (status, hdrs))
-    check("lan: not in another site's frame", hdrs.get("X-Frame-Options") == "DENY" and "frame-ancestors 'none'" in hdrs.get("Content-Security-Policy", ""), hdrs)
-    got = raw_lan(f"GET /api/status HTTP/1.1\r\nHost: {addr}:{d.port}\r\n\r\n".encode(), shut=True)
-    check("lan: a request sent with its FIN: answered", got.startswith(b"HTTP/1.1 200"), got[:60])
-    status, j, _ = from_lan("GET", "/api/status")
-    check("lan: /api/status says it listens, no PIN", status == 200 and j["lan"] == {"listening": True, "off": False, "pin": False} and "torrents" not in j, j)
-    status, j, _ = from_lan("GET", "/api/torrents")
-    check("lan: no PIN set: refused", status == 403 and "no PIN" in j["error"] and j["pin"] is False, (status, j))
-    open(pin_file, "w").write("4821\n")
-    time.sleep(2.2)
-    status, j, _ = from_lan("GET", "/api/torrents")
-    check("lan: a PIN set: asked for", status == 403 and j["error"] == "PIN needed" and j["pin"] is True, (status, j))
-    status, j, _ = from_lan("GET", "/api/torrents", pin="4821")
-    check("lan: the PIN in X-PS5-PIN", status == 200 and [t["id"] for t in j["torrents"]] == [ih], (status, j))
-    status, j, _ = from_lan("GET", "/api/torrents?pin=4821")
-    check("lan: the PIN in ?pin=", status == 200, (status, j))
-    status, j, _ = from_lan("GET", "/api/status", pin="4821")
-    check("lan: the full status with the PIN", status == 200 and "torrents" in j, j)
+    try:
+        socket.create_connection((addr, d.port), timeout=2).close()
+        reached = True
+    except OSError:
+        reached = False
+    check("not on the LAN address", not reached and addr != "127.0.0.1", addr)
+    status, j, _ = d.get("/", token=False)
+    check("no page of its own", status == 404, (status, j))
     status, j, _ = d.get("/api/torrents", token=False, headers={"X-PS5-PIN": "4821"})
-    check("loopback: the PIN isn't enough (a web page in the browser)", status == 403, (status, j))
-    check("lan: another site's Origin: refused", from_lan("GET", "/api/torrents", pin="4821", headers={"Origin": "http://evil.example"})[0] == 403)
-    check("lan: a rebinding Host: refused", from_lan("GET", "/api/torrents", pin="4821", host="evil.example.com")[0] == 403)
-    check("lan: its own Origin: fine", from_lan("GET", "/api/torrents", pin="4821", headers={"Origin": f"http://{addr}:{d.port}"})[0] == 200)
-    check("lan: no CORS preflight", from_lan("OPTIONS", "/api/add", headers={"Origin": f"http://{addr}:{d.port}"})[0] == 405)
-    status, j, _ = from_lan("POST", "/api/add", {"path": "/etc/passwd"}, pin="4821")
-    check("lan: no adding by a path", status == 403, (status, j))
-    status, j, _ = from_lan("POST", "/api/add", {"magnet": "magnet:?xt=urn:btih:" + "ab" * 20, "save_path": "/etc"}, pin="4821")
-    check("lan: no save path off the drives", status == 403, (status, j))
-    check("lan: no /api/quit", from_lan("POST", "/api/quit", {}, pin="4821")[0] == 403 and d.alive())
-    status, j, _ = from_lan("POST", "/api/settings", {"peer_port": 45000}, pin="4821")
-    check("lan: the peer port is the PS5's", status == 403, (status, j))
-    status, j, _ = from_lan("POST", "/api/settings", {"upload_limit": 123456, "games": "pause"}, pin="4821")
-    check("lan: speed and games settings", status == 200 and j["upload_limit"] == 123456 and j["games"] == "pause", (status, j))
-    d.post("/api/settings", {"upload_limit": 0, "games": "slow"})
-
-    # Writes from the LAN: the download folder (the save_path setting) only.
-    folder = d.get("/api/settings")[1]["save_path"]
-    other = "cd" * 20
-    status, j, _ = from_lan("POST", "/api/add", {"magnet": "magnet:?xt=urn:btih:" + other, "save_path": os.path.join(WORK, "data")}, pin="4821")
-    check("lan: no save path outside the download folder", status == 403 and "download folder" in j["error"], (status, j))
-    status, j, _ = from_lan("POST", "/api/add", {"magnet": "magnet:?xt=urn:btih:" + other, "save_path": folder + "/../data"}, pin="4821")
-    check("lan: nor out of it with ..", status == 403, (status, j))
-    status, j, _ = from_lan("POST", "/api/add", {"magnet": "magnet:?xt=urn:btih:" + other, "save_path": os.path.join(folder, "phone"), "paused": True}, pin="4821")
-    check("lan: a folder in the download folder", status == 200 and j["id"] == other, (status, j))
-    d.post(f"/api/torrent/{other}/remove", {})
-
-    # A body is only read with the PIN: a big one without is refused from its header.
-    head = (f"POST /api/add HTTP/1.1\r\nHost: {addr}:{d.port}\r\nContent-Type: application/json\r\n"
-            f"Content-Length: {16 * 1024 * 1024}\r\n\r\n").encode()
-    start = time.time()
-    got = raw_lan(head + b"[" * 512)
-    check("lan: a 16 MB body without the PIN: refused at once, unread",
-          got.startswith(b"HTTP/1.1 403") and b"PIN needed" in got and time.time() - start < 2, got[:80])
-    # Four connections from one address; the browser (loopback) has its own.
-    held = [socket.create_connection((addr, d.port)) for _ in range(6)]
-    time.sleep(0.5)
-    shut = 0
-    for s in held:
-        s.settimeout(0.3)
-        try:
-            shut += s.recv(1) == b""
-        except socket.timeout:
-            pass
-        except OSError:
-            shut += 1
-    check("lan: four connections from one address at most", shut == 2, shut)
-    check("loopback: answers meanwhile", d.get("/api/torrents")[0] == 200)
-    time.sleep(5)
-    late = 0
-    for s in held:
-        s.settimeout(2)
-        try:
-            late += s.recv(64).startswith(b"HTTP/1.1 408")
-        except OSError:
-            pass
-        s.close()
-    check("lan: 5 s for a request's header", late == 4, late)
-
-    # A PIN changed to a shorter one, with a stamp (mtime + size) that adds
-    # up to the old one's: the daemon reads the file again each time.
-    t = int(time.time()) - 100
-    os.utime(pin_file, (t, t))
-    time.sleep(2.2)
-    check("lan: the PIN before", from_lan("GET", "/api/torrents", pin="4821")[0] == 200)
-    open(pin_file, "w").write("48\n")
-    os.utime(pin_file, (t + 2, t + 2))
-    time.sleep(2.2)
-    check("lan: a shorter PIN, as soon as it's written", from_lan("GET", "/api/torrents", pin="48")[0] == 200)
-    open(pin_file, "w").write("4821\n")
-    time.sleep(2.2)
-    for _ in range(5):
-        from_lan("GET", "/api/torrents", pin="0000")
-    status, j, _ = from_lan("GET", "/api/torrents", pin="4821")
-    check("lan: five wrong PINs: a minute's wait", status == 403 and "too many" in j["error"] and "five wrong PINs" in d.log(), (status, j))
-    check("loopback: the token still works meanwhile", d.get("/api/torrents")[0] == 200)
-    open(off_file, "w").write("")
-    time.sleep(2.2)
-    status, j, _ = from_lan("GET", "/api/status")
-    check("lan: push-off made later: says so", status == 200 and j["lan"]["off"] is True, j)
-    for f in (pin_file, off_file):
-        os.unlink(f)
+    check("the link server's PIN isn't a way in", status == 403 and "pin" not in j, (status, j))
+    check("the token still is", d.get("/api/torrents")[0] == 200)
+    for path in ("/api/status", "/api/settings"):
+        status, j, _ = d.get(path)
+        check(f"{path}: nothing about the LAN", status == 200 and "lan" not in j, j)
 
 
 def oddities(d):

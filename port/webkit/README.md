@@ -133,12 +133,26 @@ default it asks for no password.
   out and tries the launcher, which reports that the title is running.
 - **Knobs:** `/data/ps5webkit/push-pin.txt` (a PIN, e.g. `4821`; Settings,
   Phone and computer, "PIN for other devices" writes it and the server takes
-  it at once) makes every
+  it at once; with no file at all the browser makes up a 4-digit one at
+  start, and "No PIN" leaves the file empty; the QR codes on the PS5's
+  Settings carry it as `?pin=`) makes every
   request carry `pin=4821` (a query or form field, or an `X-PS5-PIN` header).
   Ten wrong PINs from an address in a minute and it waits a minute; twenty
   from all of them and every PIN is refused for five minutes.
-  The page then shows a PIN box, and `http://<ps5>:9040/?pin=4821` gives a
-  bookmarklet with the PIN built in. `/data/ps5webkit/push-off` (a file):
+- **Signing in:** with a PIN set, a phone or computer's pages (`/`,
+  `/dlm`, `/settings`, `/gamepad`, `/update`) first show a sign-in page;
+  the right PIN (`POST /login`, or `?pin=` in the address, as the QR code
+  has it, which is then taken out of it) gives a cookie,
+  `parallax_session`, that stands for the PIN on every request from then
+  on: a year long, `HttpOnly`, `SameSite=Strict`. It is an HMAC-SHA256 of
+  the PIN with a key made once in `/data/ps5webkit/push-session-key.txt`,
+  so it outlives a restart and a new PIN signs every device out (the reply
+  that changes the PIN gives the device that changed it the new cookie).
+  An API answering 403 "wrong or missing PIN" sends the page back to sign
+  in (`ps5SignedOut` in `webui.h`). Never from 127.0.0.1, which web pages
+  in this browser reach too. A PIN in a header or form (curl,
+  `tools/ps5open`) still works on its own, and the Send page's bookmarklet
+  (made when signed in) has the PIN built in. `/data/ps5webkit/push-off` (a file):
   no server, so nothing reaches it, but Settings still opens on the PS5
   (`parallax://settings`, see *The browser's own pages*). Both files are
   read at startup. `POST /cookies` is refused unless a PIN or
@@ -151,10 +165,11 @@ default it asks for no password.
   (the source address of a route out, from a UDP socket connected to a
   public address, which sends nothing; else the address the last LAN
   request came to), `qr` the code's rows as `"0"`/`"1"` strings; no `url`
-  with push-off or without an address. `apps/title/qrcode.c` encodes it
+  with push-off or without an address. The code has `?pin=` in it and
+  `pinCode` is the PIN, for the PS5's screen only.
+  `apps/title/qrcode.c` encodes it
   (byte mode, level M, versions 1-10, the mask with the lowest penalty;
-  checked against macOS's Vision decoder for every version). The PIN is
-  never in the code: the page asks for it. `GET /logo.png` serves the
+  checked against macOS's Vision decoder for every version). `GET /logo.png` serves the
   logo (`/app0/ui/parallax-logo.png`, from the title package).
 - The port is fixed at 9040. The other ports in use are elfldr 9021, the
   launcher 9031, ftpsrv 2121 and the Mac's log server 9999.
@@ -173,6 +188,16 @@ link server's routes on their own origin (`/settings.json`, `/browser/...`,
 route at a time, with the link server's) without the PIN, and answers with
 `X-Frame-Options: DENY`. The pages are the same ones a phone gets from the
 link server, so the scripts use paths, not addresses.
+
+They share one look, `apps/common/webui.h`, with the link server's own
+pages: `PS5WK_UI_CSS` (Parallax's palette, light or dark as the device is,
+type, cards, buttons, inputs, focus rings) and `PS5WK_UI_NAV_JS`, an app
+bar with Send link, Downloads (torrents too) and Settings. On a phone or
+computer the bar is across the top from 720px wide and at the bottom of
+the screen under that. Another device signs in once (*Signing in*), so the
+pages carry no PIN. The TV (`html.tv`, set
+for `parallax:` and 127.0.0.1) has no bar: it has the controller and Back,
+and its rem sizes grow with the screen.
 
 Only these pages are trusted. The scheme is registered as *display
 isolated* (and secure): only `parallax:` pages may link to, frame or load
@@ -403,8 +428,8 @@ API (the page uses it too). No CORS headers are sent. A request with an
 address must be an IP, `localhost`, a name without dots or a `.local`/`.lan`/`.home`
 name. So no other web page can change settings, whether by posting a form
 or through DNS rebinding. A PIN set in `push-pin.txt` applies as it does for
-`/open`, except to the PS5's own `parallax://settings`. The page then shows
-a PIN box.
+`/open`, except to the PS5's own `parallax://settings`: another device
+signs in first (*Signing in*).
 
 ```sh
 curl http://192.168.1.50:9040/settings.json        # every setting: value, default, inUse, restart, pending; uri, started, status
@@ -1290,9 +1315,10 @@ seconds: Files on the unpacked folder or, when it holds one app, Files'
 dialog for the app's folder (install it, make an image). The uipreview harness
 renders the list, the details, the empty list, the ring and the notices.
 
-**Getting files off the PS5.** The link server's page
-(`http://<ps5>:9040/`) has a *Downloads* section: the finished downloads,
-each a link to `GET /downloads/<name>` (size, date and SHA-256 under it).
+**Getting files off the PS5.** On a phone or computer, the Downloads tab
+(`http://<ps5>:9040/dlm`) has *Save to this device* on each finished
+download in the PS5 user's download folder (`"saveable"` in `/dlm.json`),
+a link to `GET /downloads/<name>` with the PIN.
 Only names of finished downloads in the list are served (no `/`, `\`,
 leading dot; `O_NOFOLLOW`, regular files in the folder), with
 `Content-Length`, `Accept-Ranges` and one `Range` (206, 416 outside the
@@ -1586,8 +1612,8 @@ hundred megabytes, and because a title can't see every drive.
   file or folder already there, rename, delete with a second press (a
   job, so a big folder doesn't hold up the link server), favourites,
   *Save downloads here by default*), *Settings*. From another device the
-  page's data and actions need the link server's PIN; with no PIN set up
-  (`/data/ps5webkit/push-pin.txt`) only the TV's own pages can use them
+  page's data and actions need the link server's PIN; with "No PIN" chosen
+  (an empty `/data/ps5webkit/push-pin.txt`) only the TV's own pages can use them
   (they delete, move and install files on every drive).
 - **API:** `GET /dlm.json` (everything the page shows), `GET
   /dlm/fs?op=roots|ls&path=`, `POST /dlm do=save|pause|resume|cancel|remove|
@@ -1759,23 +1785,17 @@ closed and ends itself once nothing is left to do.
   `torrent/settings.json`.
 - **Space:** a torrent the drive can't hold the rest of (with 128 MiB kept
   free) is paused with "Not enough space" until it is resumed.
-- **From a phone or computer:** the daemon's own page,
-  `http://<PS5>:9041/`, for while the browser is closed: the torrents,
-  adding magnet links and `.torrent` files, speeds and seeding. It follows
-  the link server's files: it needs the PIN (Settings, "PIN for other
-  devices"; without one it refuses, as `/dlm` does), and `push-off` keeps
-  it on loopback. Settings, Downloads, "From a phone or computer" shows its
-  address as a QR code on the PS5 while it runs. From the LAN it saves only
-  into the download folder and folders in it. Five wrong PINs from an
-  address and it waits a minute, ten in a minute from the LAN and every
-  PIN waits five; the page stops asking with a PIN that was wrong. A LAN
-  request's body is only read once its header has the PIN, the LAN has 16
-  connections of its own (4 from an address) and 5 s for a header, so it
-  can't crowd out the browser. The browser's own pages can't reach it
-  (*Connections to the console itself*).
-- **Tests:** `test/torrent/torrent-test.sh` (two daemons on the Mac, 143
+- **From a phone or computer:** Downloads on the link server (`/dlm`,
+  with the PIN): the torrents with the downloads, adding a magnet link or
+  a `.torrent`'s address, and the torrent settings. The daemon listens on
+  127.0.0.1 only, so the browser is the one way in. (It had a page of its
+  own on 9041 for while the browser was closed; no one would have opened
+  it then, so it went, and with it a second PIN check on the LAN.) The
+  browser's own pages can't reach the daemon (*Connections to the console
+  itself*).
+- **Tests:** `test/torrent/torrent-test.sh` (two daemons on the Mac, 118
   checks: downloading, seeding limits, the ending, magnet links (a v2 one
-  whose torrent is hybrid too), the C client, the LAN rules and limits,
+  whose torrent is hybrid too), the C client, loopback only,
   space, games and notifications); `test/torrent/serve-e2e.py`
   serves a page with a `.torrent` and a magnet link for the console.
 

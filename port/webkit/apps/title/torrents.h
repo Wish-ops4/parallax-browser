@@ -74,8 +74,8 @@ char* ps5wk_torrents_settings_json(void);
  * not (nothing changed then). */
 const char* ps5wk_torrents_set(GHashTable* params);
 /* The browser's default download folder (this PS5 user's, or the one
- * chosen): the daemon's save_path, where torrents added from its LAN page
- * go. Main thread. */
+ * chosen): the daemon's save_path, for torrents added without a folder.
+ * Main thread. */
 void ps5wk_torrents_set_folder(const char* dir);
 /* The browser is closing: with "keep running" off (or torrents off), the
  * daemon is asked to end (its torrents carry on at the next start). */
@@ -85,9 +85,6 @@ gboolean ps5wk_torrents_is_magnet(const char* uri);
 
 /* The daemon answers now. */
 gboolean ps5wk_torrents_running(void);
-/* The port of the service's page for other devices while it runs and
- * listens on the LAN (no push-off at its start), else 0. Any thread. */
-int ps5wk_torrents_lan_port(void);
 /* It is being started (the first add waits for it). */
 gboolean ps5wk_torrents_starting(void);
 

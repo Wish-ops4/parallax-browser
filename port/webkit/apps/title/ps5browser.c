@@ -42,6 +42,7 @@
 #include "popups.h"
 #include "qrcode.h"
 #include "torrents.h"
+#include "../common/webui.h"
 #include "settings.h"
 #include "profile.h"
 #include "viewinvr.h"
@@ -978,9 +979,11 @@ static int fileExists(const char* path);
  *       URL from Settings, the words go after it}
  *   GET /link.json  (parallax:// pages only) this server's address on the
  *       LAN now, for the start page's and Settings' QR code: {"localOnly",
- *       "pin", "url", "qr": rows of "0"/"1"}; no url without an address or
- *       with push-off
+ *       "pin", "pinCode", "url", "qr": rows of "0"/"1"}; no url without
+ *       an address or with push-off. The QR code has ?pin= in it
  *   GET /logo.png   Parallax's logo (/app0/ui), for these pages
+ *   POST /login     pin=, next=: signing in (pushLoginPage), see "Signing
+ *       in" at pushRoute
  *   GET /downloads/<name>  a finished download (only names in the list,
  *       inside /data/ps5webkit/downloads), with Range support, streamed on
  *       a thread of its own (the server goes on answering); the PIN as for
@@ -995,7 +998,8 @@ static int fileExists(const char* path);
  * calls the same routes without the PIN.
  * Knobs: /data/ps5webkit/push-off (a file): no server (Settings still
  * opens on the PS5, as parallax://settings; the LAN can't reach it).
- * /data/ps5webkit/push-pin.txt: a PIN that requests must carry (pin=...).
+ * /data/ps5webkit/push-pin.txt: a PIN that requests must carry (pin=...,
+ * or the sign-in cookie a phone or computer gets for it).
  * A request is read within 3 s and 64 KB, one at a time: a slow or
  * oversized client gets an error, never a stuck title. Only /browser waits
  * for the main loop (up to 3 s). */
@@ -1008,6 +1012,8 @@ static GMutex shownLock;
 static char* shownURI; /* the committed page, for /status (any thread) */
 static char* settingsReturnURI; /* the page R3 left for Settings (shownLock) */
 static char* pushPIN;
+/* The sign-in cookie's value for pushPIN: "" none (sessionUpdate). */
+static char pushSession[72];
 static void ps5wk_push_reload_pin(void);
 static gboolean pinLocked(const char* from);
 static void pinWrong(const char* from);
@@ -1274,6 +1280,10 @@ typedef struct {
     int status;
     char* type;
     GBytes* body;
+    /* Another device that gave the PIN (or the cookie): replies give it the
+     * sign-in cookie when the one it sent isn't today's (pushReplyTo). */
+    gboolean authed;
+    char sessionSent[72];
 } PushOut;
 
 static void pushKeep(PushOut* client, int status, const char* type, const char* data, size_t length)
@@ -1288,22 +1298,35 @@ static void pushKeep(PushOut* client, int status, const char* type, const char* 
 
 /* No CORS headers on anything: no other site's page may read a reply (the
  * PS5's own pages are parallax://, phones use pages served from here). */
-static void pushReply(PushOut* client, int status, const char* type, const char* body)
+static void pushReplyTo(PushOut* client, int status, const char* type, const char* location, const char* body)
 {
     size_t length = body ? strlen(body) : 0;
     if (client->fd < 0) {
         pushKeep(client, status, type, body, length);
         return;
     }
-    const char* reason = status == 200 ? "OK" : status == 204 ? "No Content" : status == 400 ? "Bad Request"
+    const char* reason = status == 200 ? "OK" : status == 204 ? "No Content" : status == 303 ? "See Other" : status == 400 ? "Bad Request"
         : status == 403 ? "Forbidden" : status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed"
         : status == 408 ? "Request Timeout" : status == 409 ? "Conflict" : status == 413 ? "Payload Too Large" : "Service Unavailable";
-    char* head = g_strdup_printf("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
-        "Cache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n", status, reason, type, length);
+    /* Signed in: the cookie, a year long, for this server's pages only
+     * (HttpOnly; SameSite=Strict: no other site's request carries it). A new
+     * PIN makes a new one, sent with the reply that changed it. */
+    char* cookie = client->authed && pushSession[0] && strcmp(client->sessionSent, pushSession)
+        ? g_strdup_printf("Set-Cookie: parallax_session=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict\r\n", pushSession)
+        : g_strdup("");
+    char* head = g_strdup_printf("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n%s%s%s%s"
+        "Cache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n", status, reason, type, length,
+        location ? "Location: " : "", location ? location : "", location ? "\r\n" : "", cookie);
+    g_free(cookie);
     send(client->fd, head, strlen(head), 0);
     if (length)
         send(client->fd, body, length, 0);
     g_free(head);
+}
+
+static void pushReply(PushOut* client, int status, const char* type, const char* body)
+{
+    pushReplyTo(client, status, type, NULL, body);
 }
 
 /* Sends a file's bytes (the logo). */
@@ -1354,11 +1377,15 @@ static gboolean lanAddress(char* out, size_t size)
     return FALSE;
 }
 
-/* ,"<urlKey>":"<url>","<qrKey>":[its QR code's rows, "0"/"1" strings] */
-static void appendQR(GString* out, const char* urlKey, const char* qrKey, const char* url)
+/* ,"<urlKey>":"<url>","<qrKey>":[its QR code's rows, "0"/"1" strings]. The
+ * code has the PIN in it (?pin=), so scanning it needs no typing; the PIN
+ * only goes to the PS5's own pages (/link.json is trusted only). */
+static void appendQR(GString* out, const char* urlKey, const char* qrKey, const char* url, const char* pin)
 {
     uint8_t modules[QR_MAX_SIZE * QR_MAX_SIZE];
-    int size = qr_encode(url, strlen(url), modules);
+    char* text = pin ? g_strdup_printf("%s?pin=%s", url, pin) : g_strdup(url);
+    int size = qr_encode(text, strlen(text), modules);
+    g_free(text);
     g_string_append_printf(out, ",\"%s\":\"%s\",\"%s\":[", urlKey, url, qrKey);
     for (int y = 0; y < size; y++) {
         g_string_append(out, y ? ",\"" : "\"");
@@ -1370,21 +1397,19 @@ static void appendQR(GString* out, const char* urlKey, const char* qrKey, const 
 }
 
 /* What a phone needs to reach this server, with its QR code (see GET
- * /link.json); the torrent service's page too, while it's there. */
+ * /link.json). */
 static char* linkJSON(void)
 {
     GString* out = g_string_new(NULL);
-    g_string_append_printf(out, "{\"localOnly\":%s,\"pin\":%s", pushLocalOnly ? "true" : "false", pushPIN ? "true" : "false");
+    const char* pin = pushPIN; /* letters and digits only (Settings checks) */
+    g_string_append_printf(out, "{\"localOnly\":%s,\"pin\":%s", pushLocalOnly ? "true" : "false", pin ? "true" : "false");
+    if (pin)
+        g_string_append_printf(out, ",\"pinCode\":\"%s\"", pin);
     char ip[INET_ADDRSTRLEN];
     if (!pushLocalOnly && lanAddress(ip, sizeof ip)) {
         char url[64];
         snprintf(url, sizeof url, "http://%s:%d/", ip, PS5WK_PUSH_PORT);
-        appendQR(out, "url", "qr", url);
-        int torrentPort = ps5wk_torrents_lan_port();
-        if (torrentPort > 0) {
-            snprintf(url, sizeof url, "http://%s:%d/", ip, torrentPort);
-            appendQR(out, "torrentUrl", "torrentQr", url);
-        }
+        appendQR(out, "url", "qr", url, pin);
     }
     g_string_append_c(out, '}');
     return g_string_free(out, FALSE);
@@ -1393,97 +1418,51 @@ static char* linkJSON(void)
 /* The link server's pages (phones and computers): Parallax's palette, a
  * light variant by day, the dark one at night (the device's setting). */
 static const char pushPageStyle[] =
-    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" href=\"/logo.png\">"
-    "<style>:root{color-scheme:light dark;--bg:#f7f5ff;--fg:#14113d;--muted:#5a5584;--card:#fff;--line:#dcd6f7;--accent:#6d0efd;"
-    "--focus:#d10aa6;--glow:rgba(109,14,253,.12)}"
-    "@media(prefers-color-scheme:dark){:root{--bg:#07061f;--fg:#f4f2ff;--muted:#b9b5e0;--card:#110f35;--line:#2b2766;--accent:#a77bff;"
-    "--focus:#ff5cd6;--glow:rgba(109,14,253,.32)}}"
-    "*{box-sizing:border-box}"
-    "body{margin:0;min-height:100vh;color:var(--fg);font:17px/1.45 -apple-system,system-ui,\"Noto Sans\",sans-serif;"
-    "background:radial-gradient(520px 320px at 100% -6%,var(--glow),transparent 70%) no-repeat,var(--bg)}"
-    "main{max-width:34rem;margin:0 auto;padding:20px 16px 32px}"
-    ".brand{display:flex;align-items:center;gap:12px;margin:4px 0 22px}.brand img{width:48px;height:48px;margin:-4px}"
-    ".brand b{display:block;font-size:1.3rem;letter-spacing:-.01em;line-height:1.1}.brand span{color:var(--muted);font-size:.92rem}"
-    "h1{font-size:1.35rem;margin:0 0 14px}h2{font-size:1.02rem;margin:26px 0 6px}"
-    ".card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}"
-    "form{display:flex;flex-direction:column;gap:10px}input{font:inherit;padding:13px 14px;border:1px solid var(--line);"
-    "border-radius:12px;background:var(--bg);color:var(--fg);min-width:0}input:focus{outline:2px solid var(--focus);outline-offset:1px;border-color:transparent}"
-    "button{font:inherit;font-weight:700;padding:13px;border:0;border-radius:12px;color:#fff;cursor:pointer;"
-    "background:linear-gradient(90deg,#6d0efd,#a50ccf)}button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
-    "p,li{color:var(--muted)}code{word-break:break-all;color:var(--fg)}a{color:var(--accent)}"
-    "a.bm{display:inline-block;padding:9px 16px;border:1.5px dashed var(--accent);border-radius:999px;color:var(--accent);"
-    "text-decoration:none;font-weight:700}#status{color:var(--fg);margin:12px 0 0}#status:empty{display:none}"
-    ".dls{padding:6px 16px}.dl{display:flex;flex-direction:column;gap:2px;padding:12px 0;border-top:1px solid var(--line)}.dl:first-child{border-top:0}"
-    ".dlname{font-weight:700;color:var(--accent);word-break:break-all;text-decoration:none}.dlname:hover{text-decoration:underline}"
-    ".dlmeta{color:var(--muted);font-size:.9rem}.dlsha{color:var(--muted);font:12px/1.4 ui-monospace,Menlo,monospace;word-break:break-all}</style>";
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><link rel=\"icon\" href=\"/logo.png\">"
+    "<script>if(location.hostname=='127.0.0.1'||location.hostname=='localhost')document.documentElement.className='tv'</script>"
+    "<style>" PS5WK_UI_CSS
+    ".send-page{max-width:40rem}"
+    ".send form{display:flex;flex-wrap:wrap;gap:.6rem}.send input[name=url]{flex:1 1 100%}.send button{flex:1 1 9rem}"
+    "#status{margin:.7rem 0 0;font-weight:600}#status:empty{display:none}"
+    ".big{font-size:1.2rem;font-weight:600;margin:0 0 .3rem}"
+    "a.bm{display:inline-flex;align-items:center;min-height:2.5rem;padding:.4rem 1.1rem;border:2px dashed var(--accent);border-radius:999px;"
+    "color:var(--accent);text-decoration:none;font-weight:700}"
+    ".brand{display:flex;align-items:center;gap:.6rem;margin:0 0 1rem;font-weight:700}.brand img{width:2rem;height:2rem}"
+    "</style>";
 
+/* the bookmarklet's pop-up has no room for the app bar: the logo instead */
 static const char pushBrand[] =
-    "<div class=\"brand\"><img src=\"/logo.png\" alt=\"\" onerror=\"this.remove()\"><div><b>Parallax</b><span>Browser on your PS5</span></div></div>";
+    "<div class=\"brand\"><img src=\"/logo.png\" alt=\"\" onerror=\"this.remove()\">Parallax</div>";
 
-/* The page's Downloads section: the finished downloads (the list as JSON
- * in the page, drawn by its script with textContent), each a link to
- * /downloads/<name>. With a PIN and none given, a line that says so. */
-static char* pushDownloadsSection(const char* pin, gboolean pinOK)
-{
-    if (!pinOK)
-        return g_strdup("<h2>Downloads</h2><p>Open this page with <code>?pin=&lt;PIN&gt;</code> to see the files downloaded on the PS5"
-                        " and the <a href=\"/dlm\">download manager</a>.</p>");
-    char* list = ps5wk_downloads_finished_json();
-    /* inside a <script>: no "</" can end it early */
-    GString* safe = g_string_new(NULL);
-    for (const char* c = list; *c; c++) {
-        if (c[0] == '<' && c[1] == '/')
-            g_string_append(safe, "<\\/");
-        else
-            g_string_append_c(safe, *c);
-    }
-    char* pinJS = pin ? jsonString(pin) : g_strdup("null");
-    char* section = g_strdup_printf("<h2>Downloads</h2><p><a id=\"dlmlink\" href=\"/dlm\">Open the download manager</a>: progress,"
-        " unpacking, installing apps and the files on the PS5's drives.</p><div class=\"card dls\" id=\"dls\"></div>"
-        "<script>(function(){var list=%s,pin=%s,box=document.getElementById('dls');"
-        "if(pin)document.getElementById('dlmlink').href='/dlm?pin='+encodeURIComponent(pin);"
-        "function size(b){return b>=1073741824?(b/1073741824).toFixed(2)+' GB':b>=1048576?(b/1048576).toFixed(1)+' MB':b>=1024?Math.round(b/1024)+' KB':b+' B'}"
-        "if(!list.length){var p=document.createElement('p');p.textContent='Nothing yet. Files you download in the PS5 browser come here, to save on this device.';box.appendChild(p);return}"
-        "list.forEach(function(d){var row=document.createElement('div');row.className='dl';"
-        "var a=document.createElement('a');a.className='dlname';a.href='/downloads/'+encodeURIComponent(d.file)+(pin?'?pin='+encodeURIComponent(pin):'');"
-        "a.setAttribute('download',d.file);a.textContent=d.file;row.appendChild(a);"
-        "var m=document.createElement('span');m.className='dlmeta';m.textContent=size(d.size)+' \\u00b7 '+new Date(d.finished*1000).toLocaleString();row.appendChild(m);"
-        "if(d.sha256){var h=document.createElement('code');h.className='dlsha';h.textContent='SHA-256 '+d.sha256;row.appendChild(h)}"
-        "box.appendChild(row)})})()</script>", safe->str, pinJS);
-    g_free(pinJS);
-    g_string_free(safe, TRUE);
-    g_free(list);
-    return section;
-}
+/* The app bar (common/webui.h) first in a page's <body>; current: its tab. */
+#define PUSH_NAV(current) "<script>" PS5WK_UI_NAV_JS "ps5Nav('" current "')</script>"
 
 /* The page with the text box; host: what the bookmarklet calls. showShown:
  * the page the PS5 shows (with the PIN, and not while private). */
-static char* pushIndexPage(const char* host, const char* pin, gboolean pinOK, gboolean showShown)
+static char* pushIndexPage(const char* host, const char* pin, gboolean showShown)
 {
-    char* downloads = pushDownloadsSection(pin, pinOK);
     char* shown = showShown ? copyShownURI() : NULL;
     char* shownHTML = shown && *shown ? g_markup_escape_text(shown, -1) : NULL;
-    char* showing = shownHTML ? g_strdup_printf("<p>Showing now: <code>%s</code></p>", shownHTML) : g_strdup("");
+    char* showing = shownHTML ? g_strdup_printf("<p class=\"help\">Showing now: <code>%s</code></p>", shownHTML) : g_strdup("");
     char* pinPart = pin ? g_strdup_printf("+'&pin=%s'", pin) : g_strdup("");
     char* bookmarklet = g_strdup_printf("javascript:(function(){var u='http://%s/open?url='+encodeURIComponent(location.href)%s;"
         "var w=window.open(u,'ps5open','width=420,height=260');if(!w)location.href=u;})()", host, pinPart);
     char* bookmarkletHTML = g_markup_escape_text(bookmarklet, -1);
-    char* page = g_strdup_printf("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Send to PS5</title>%s</head><body><main>%s"
-        "<div class=\"card\"><h1>Send a link to the PS5</h1>"
-        "<form id=\"f\" method=\"post\" action=\"/open\">"
-        "<input name=\"url\" id=\"url\" placeholder=\"Address or search\" autocapitalize=\"off\" autocorrect=\"off\" spellcheck=\"false\" inputmode=\"url\" autofocus required>"
-        "%s<button>Open on PS5</button></form><p id=\"status\"></p></div>"
-        "%s"
-        "<h2>Bookmarklet</h2><p>Drag this to the bookmarks bar, then click it on any page to open that page on the PS5:</p>"
+    char* page = g_strdup_printf("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Send a link \u00b7 Parallax</title>%s</head><body>"
+        PUSH_NAV("send") "<main><header><h1><span>Parallax Browser on the PS5</span>Send a link to the PS5</h1></header><div class=\"send-page\">"
+        "<div class=\"card send\"><form id=\"f\" method=\"post\" action=\"/open\">"
+        "<input name=\"url\" id=\"url\" placeholder=\"Address or search\" aria-label=\"Address or search\" autocapitalize=\"off\" autocorrect=\"off\""
+        " spellcheck=\"false\" inputmode=\"url\" enterkeyhint=\"go\" required>"
+        "<button class=\"primary\">Open on PS5</button></form><p id=\"status\" role=\"status\"></p>%s</div>"
+        "<h2>Bookmarklet</h2><p class=\"help\">Drag this to the bookmarks bar, then click it on any page to open that page on the PS5:</p>"
         "<p><a class=\"bm\" href=\"%s\">Send to PS5</a></p>"
-        "<p>From a terminal: <code>curl 'http://%s/open?url=example.com'</code></p>%s"
-        "<script>document.getElementById('f').onsubmit=function(e){e.preventDefault();var s=document.getElementById('status');"
-        "s.textContent='Sending…';fetch('/open',{method:'POST',headers:{'Accept':'application/json'},body:new URLSearchParams(new FormData(this))})"
+        "<p class=\"help\">From a terminal: <code>curl 'http://%s/open?url=example.com'</code></p></div>"
+        "<script>var url=document.getElementById('url');if(matchMedia('(pointer:fine)').matches)url.focus();"
+        "document.getElementById('f').onsubmit=function(e){e.preventDefault();var s=document.getElementById('status');"
+        "s.textContent='Sending\u2026';fetch('/open',{method:'POST',headers:{'Accept':'application/json'},body:new URLSearchParams(new FormData(this))})"
         ".then(function(r){return r.json()}).then(function(j){s.textContent=j.ok?'Opening '+j.url:'Not sent: '+j.error})"
         ".catch(function(){s.textContent='The PS5 did not answer'})}</script></main></body></html>",
-        pushPageStyle, pushBrand, pushPIN ? "<input name=\"pin\" placeholder=\"PIN\" inputmode=\"numeric\" autocomplete=\"off\">" : "",
-        showing, bookmarkletHTML, host, downloads);
-    g_free(downloads);
+        pushPageStyle, showing, bookmarkletHTML, host);
     g_free(shown);
     g_free(shownHTML);
     g_free(showing);
@@ -1503,6 +1482,28 @@ static char* pushResultPage(const char* uri, const char* error)
         "<script>if(%s&&window.opener)setTimeout(function(){window.close()},1200)</script></main></body></html>",
         uri ? "Sent to PS5" : "Not sent", pushPageStyle, pushBrand, uri ? "Opening on the PS5" : "Not sent", text, uri ? "true" : "false");
     g_free(text);
+    return page;
+}
+
+/* The sign-in page, for a phone or computer while a PIN is set: next is
+ * where it goes after (a path here, localPath), why "" or what went
+ * wrong. A PIN of digits only gets the number pad. */
+static char* pushLoginPage(const char* next, const char* why, gboolean digits)
+{
+    char* whyHTML = g_markup_escape_text(why ? why : "", -1);
+    char* page = g_strdup_printf("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Sign in \u00b7 Parallax</title>%s"
+        "<style>.login{max-width:25rem;margin:0 auto;padding-top:max(2rem,12vh)}.login .brand{font-size:1.15rem;margin-bottom:1.4rem}"
+        ".login .brand img{width:2.6rem;height:2.6rem}.login h1{font-size:1.5rem;margin:0 0 .4rem}"
+        ".login form{display:flex;flex-direction:column;gap:.7rem;margin-top:1.1rem}.login input{font-size:1.25rem;letter-spacing:.12em}"
+        ".login button{justify-content:center}#why{margin:.2rem 0 0;color:var(--warn);font-weight:600}#why:empty{display:none}</style>"
+        "</head><body><main class=\"login\">%s<div class=\"card\"><h1>Enter the PIN</h1>"
+        "<p class=\"help\">It\u2019s on the PS5: Settings, Phone and computer. Scanning the QR code there signs you in without it.</p>"
+        "<form method=\"post\" action=\"/login\"><input type=\"hidden\" name=\"next\" value=\"%s\">"
+        "<input name=\"pin\" type=\"password\" aria-label=\"PIN\" placeholder=\"PIN\" autocomplete=\"current-password\"%s required autofocus>"
+        "<button class=\"primary\">Continue</button></form><p id=\"why\" role=\"alert\">%s</p></div>"
+        "<p class=\"help\">This device stays signed in until the PIN changes.</p></main></body></html>",
+        pushPageStyle, pushBrand, next, digits ? " inputmode=\"numeric\"" : "", whyHTML);
+    g_free(whyHTML);
     return page;
 }
 
@@ -2753,6 +2754,113 @@ static gboolean pushServe(int fd, const char* from)
     return handed;
 }
 
+/* ---- Signing in ----
+ * A phone or computer gives the PIN once (the sign-in page, or ?pin= in
+ * the address: the QR code) and gets a cookie, parallax_session, that
+ * stands for it from then on: an HMAC of the PIN with a key made once on
+ * this console, so it outlives a restart, and a new PIN signs every device
+ * out. Not for 127.0.0.1: web pages in this browser reach it too. */
+#define PS5WK_SESSION_KEY "/data/ps5webkit/push-session-key.txt"
+
+/* pushPIN changed (or at start): its cookie value. */
+static void sessionUpdate(void)
+{
+    char value[sizeof pushSession] = "";
+    gchar* key = NULL;
+    if (pushPIN && g_file_get_contents(PS5WK_SESSION_KEY, &key, NULL, NULL))
+        g_strstrip(key);
+    if (pushPIN && (!key || strlen(key) < 32)) {
+        g_free(key);
+        key = NULL;
+        unsigned char bytes[32];
+        int fd = open("/dev/urandom", O_RDONLY);
+        gboolean ok = fd >= 0 && read(fd, bytes, sizeof bytes) == (ssize_t)sizeof bytes;
+        if (fd >= 0)
+            close(fd);
+        if (ok) {
+            GString* hex = g_string_new(NULL);
+            for (size_t i = 0; i < sizeof bytes; i++)
+                g_string_append_printf(hex, "%02x", bytes[i]);
+            key = g_string_free(hex, FALSE);
+            if (!g_file_set_contents(PS5WK_SESSION_KEY, key, -1, NULL))
+                spike_log("push: can't write %s: signing in lasts until the PIN or the browser changes", PS5WK_SESSION_KEY);
+        } else
+            spike_log("push: no /dev/urandom: no sign-in cookie (the PIN on each page)");
+    }
+    if (pushPIN && key) {
+        gchar* mac = g_compute_hmac_for_string(G_CHECKSUM_SHA256, (const guchar*)key, strlen(key), pushPIN, -1);
+        snprintf(value, sizeof value, "%s", mac);
+        g_free(mac);
+    }
+    g_free(key);
+    memcpy(pushSession, value, sizeof value);
+}
+
+/* The parallax_session cookie in a Cookie header, into out ("" none). */
+static void sessionCookie(const char* cookies, char* out, size_t size)
+{
+    out[0] = 0;
+    for (const char* c = cookies; c && *c; c = strchr(c, ';')) {
+        while (*c == ';' || *c == ' ')
+            c++;
+        if (!strncmp(c, "parallax_session=", 17)) {
+            c += 17;
+            size_t n = strcspn(c, "; ");
+            if (n < size) {
+                memcpy(out, c, n);
+                out[n] = 0;
+            }
+            return;
+        }
+    }
+}
+
+/* sent is today's cookie (in constant time). */
+static gboolean sessionMatches(const char* sent)
+{
+    size_t n = strlen(pushSession);
+    if (!n || strlen(sent) != n)
+        return FALSE;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < n; i++)
+        diff |= (unsigned char)(sent[i] ^ pushSession[i]);
+    return diff == 0;
+}
+
+/* A path on this server, safe in a Location header and an attribute. */
+static gboolean localPath(const char* p)
+{
+    if (!p || p[0] != '/' || p[1] == '/' || strlen(p) > 512)
+        return FALSE;
+    for (const char* c = p; *c; c++) {
+        if (!g_ascii_isalnum(*c) && !strchr("/-_.~?=&%+", *c))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* path?query without its pin= (the address a page goes on to, signed in);
+ * "/" when that isn't a plain local path. */
+static char* pathWithoutPIN(const char* path, const char* query)
+{
+    GString* out = g_string_new(path);
+    gboolean first = TRUE;
+    gchar** parts = g_strsplit(query ? query : "", "&", -1);
+    for (gchar** part = parts; *part; part++) {
+        if (!**part || !strcmp(*part, "pin") || g_str_has_prefix(*part, "pin="))
+            continue;
+        g_string_append_c(out, first ? '?' : '&');
+        g_string_append(out, *part);
+        first = FALSE;
+    }
+    g_strfreev(parts);
+    if (!localPath(out->str)) {
+        g_string_free(out, TRUE);
+        return g_strdup("/");
+    }
+    return g_string_free(out, FALSE);
+}
+
 /* A request to the routes above, from the link server (trusted FALSE: the
  * PIN, and the Host and Origin rules below) or from one of the browser's own
  * parallax:// pages (trusted). Not on the main loop: /browser waits for it.
@@ -2809,15 +2917,65 @@ static gboolean pushRoute(PushOut* client, const char* from, gboolean trusted, c
     if (!pin && *pinHeader)
         pin = g_strdup(pinHeader);
     const char* pinNow = pushPIN;
-    gboolean pinOK = !pinNow || (pin && !strcmp(pin, pinNow));
-    if (!trusted && pinNow && pin && *pin) {
+    char cookies[1024] = "";
+    headerValue(headers, "Cookie", cookies, sizeof cookies);
+    sessionCookie(cookies, client->sessionSent, sizeof client->sessionSent);
+    gboolean loopbackPeer = g_str_has_prefix(from, "http 127.");
+    gboolean sessionOK = !trusted && !loopbackPeer && pinNow && sessionMatches(client->sessionSent);
+    gboolean pinOK = !pinNow || sessionOK || (pin && !strcmp(pin, pinNow));
+    if (!trusted && !sessionOK && pinNow && pin && *pin) {
         if (pinLocked(from))
             pinOK = FALSE; /* even the right one, for now */
         else if (!pinOK)
             pinWrong(from);
     }
+    client->authed = !trusted && !loopbackPeer && pinNow && pinOK;
     gboolean html = strstr(accept, "text/html") != NULL;
     gboolean json = strstr(accept, "application/json") || (query && strstr(query, "format=json"));
+
+    /* Signing in (above): with a PIN set, another device's pages ask for it
+     * first; signed in, they go on. A PIN in the address (the QR code)
+     * signs in too and is taken out of it. A PIN in a header or a form
+     * (curl, tools/ps5open, the bookmarklet) still works on its own. */
+    gboolean pagePath = get && (((!strcmp(path, "/") || !strcmp(path, "/index.html")) && !url) || !strcmp(path, "/settings")
+        || !strcmp(path, "/dlm") || !strcmp(path, "/gamepad") || !strcmp(path, "/update"));
+    if (!trusted && pinNow && post && !strcmp(path, "/login")) {
+        char* next = formValue(body, "next");
+        if (!localPath(next)) {
+            g_free(next);
+            next = g_strdup("/");
+        }
+        if (pinOK) {
+            spike_log("push: %s signed in", from);
+            pushReplyTo(client, 303, "text/plain", next, NULL);
+        } else {
+            char* page = pushLoginPage(next, !pin || !*pin ? "Enter the PIN." : pinLocked(from) ? "Too many wrong PINs: wait a minute."
+                : "That PIN isn\u2019t right.", pinNow[strspn(pinNow, "0123456789")] == 0);
+            pushReply(client, 403, "text/html; charset=utf-8", page);
+            g_free(page);
+        }
+        g_free(next);
+        g_free(url);
+        g_free(pin);
+        return FALSE;
+    }
+    gboolean pinInAddress = query && (g_str_has_prefix(query, "pin=") || strstr(query, "&pin="));
+    if (!trusted && pinNow && pagePath && !sessionOK && (!pinOK || (pinInAddress && !loopbackPeer))) {
+        char* next = pathWithoutPIN(path, query);
+        if (pinOK) {
+            spike_log("push: %s signed in (the PIN in the address)", from);
+            pushReplyTo(client, 303, "text/plain", next, NULL);
+        } else {
+            char* page = pushLoginPage(next, pin && *pin ? (pinLocked(from) ? "Too many wrong PINs: wait a minute." : "That PIN isn\u2019t right.") : "",
+                pinNow[strspn(pinNow, "0123456789")] == 0);
+            pushReply(client, pin && *pin ? 403 : 200, "text/html; charset=utf-8", page);
+            g_free(page);
+        }
+        g_free(next);
+        g_free(url);
+        g_free(pin);
+        return FALSE;
+    }
 
     if (settingsPath) {
         settingsServe(client, from, trusted, get, post, path, query, body, type, pinOK);
@@ -2833,7 +2991,7 @@ static gboolean pushRoute(PushOut* client, const char* from, gboolean trusted, c
         gboolean page = get && !strcmp(path, "/dlm");
         if (!trusted && !page && !pushPIN)
             settingsReplyJSON(client, 403, FALSE,
-                "The download manager needs a PIN from another device: put one in /data/ps5webkit/push-pin.txt");
+                "The download manager needs a PIN from another device: set one in Settings, Phone and computer");
         else if (!trusted && !page && !pinOK)
             settingsReplyJSON(client, 403, FALSE, "wrong or missing PIN");
         else if (windDownStart && post)
@@ -3002,7 +3160,7 @@ static gboolean pushRoute(PushOut* client, const char* from, gboolean trusted, c
                 inet_ntop(AF_INET, &local.sin_addr, ip, sizeof ip);
             snprintf(host, sizeof host, "%s:%d", ip, PS5WK_PUSH_PORT);
         }
-        char* page = pushIndexPage(host, pushPIN && pinOK ? pushPIN : NULL, pinOK, pinOK && !hideShownFrom(trusted));
+        char* page = pushIndexPage(host, pushPIN && pinOK ? pushPIN : NULL, pinOK && !hideShownFrom(trusted));
         pushReply(client, 200, "text/html; charset=utf-8", page);
         g_free(page);
     } else if (!strcmp(path, "/") || !strcmp(path, "/open") || !strcmp(path, "/status") || !strcmp(path, "/cookies")) {
@@ -3084,10 +3242,11 @@ static void ps5wk_push_reload_pin(void)
         return;
     }
     pushPIN = pin;
+    sessionUpdate(); /* every device signs in again */
     spike_log("push: %s", pin ? "a new PIN" : "no PIN now");
 }
 
-/* Wrong PINs (the daemon's LAN page has the same): ten from an address in
+/* Wrong PINs: ten from an address in
  * a minute and it waits a minute; twenty from all of them and every PIN
  * is refused for five. The link server's thread only. */
 static struct {
@@ -3142,8 +3301,34 @@ static void pinWrong(const char* from)
     }
 }
 
+/* No push-pin.txt at all (never set): a random 4-digit PIN, so the phone
+ * pages (the download manager needs one) work at once;
+ * Settings shows it and the QR codes carry it. "No PIN" in Settings leaves
+ * an empty file, which stays that way. */
+static void ensurePIN(void)
+{
+    const char* path = "/data/ps5webkit/push-pin.txt";
+    if (fileExists(path))
+        return;
+    unsigned char bytes[4];
+    int fd = open("/dev/urandom", O_RDONLY);
+    gboolean ok = fd >= 0 && read(fd, bytes, sizeof bytes) == (ssize_t)sizeof bytes;
+    if (fd >= 0)
+        close(fd);
+    if (!ok) {
+        spike_log("push: no /dev/urandom: no PIN made");
+        return;
+    }
+    uint32_t r = (uint32_t)bytes[0] << 24 | (uint32_t)bytes[1] << 16 | (uint32_t)bytes[2] << 8 | bytes[3];
+    char line[16];
+    snprintf(line, sizeof line, "%04u\n", (unsigned)(r % 10000));
+    if (g_file_set_contents(path, line, -1, NULL))
+        spike_log("push: no PIN set: made one up (Settings shows it)");
+}
+
 static void pushStart(void)
 {
+    ensurePIN();
     if (fileExists("/data/ps5webkit/push-off")) {
         /* The PS5's own pages don't need it (parallax://, below). */
         spike_log("push: /data/ps5webkit/push-off: no link server");
@@ -3158,6 +3343,7 @@ static void pushStart(void)
         else
             g_free(pin);
     }
+    sessionUpdate();
     pthread_t thread;
     if (!pthread_create(&thread, NULL, pushThread, NULL))
         pthread_detach(thread);

@@ -23,8 +23,10 @@
  *   home-url.txt: the page the browser opens when it starts, in the PS5
  *     user's own folder (profile.c), as KIND_FILE settings are.
  *   push-pin.txt (KIND_DATA: a file in /data/ps5webkit for every user): the
- *     PIN other devices give, the link server's and the torrent service's
- *     LAN page's; both take a new one at once.
+ *     PIN other devices give the link server, which takes a new one at
+ *     once. No file: the browser makes
+ *     up a 4-digit one at start (ps5browser.c, ensurePIN); "No PIN" leaves
+ *     an empty file.
  * Each setting says what applies it: a page restart (a new WebProcess), a
  * browser restart (the title) or nothing. The values in use are remembered
  * (ps5wk_settings_applied), so the page can say what waits for a restart.
@@ -33,6 +35,7 @@
  * No WebKit here: the host test builds this file with GLib alone.
  */
 #include "settings.h"
+#include "../common/webui.h"
 
 #include <fcntl.h>
 #include <stdarg.h>
@@ -104,7 +107,7 @@ static const Setting settings[] = {
         "Lets a phone or Mac send links here and open this page (port 9040). Off: only the PS5 itself can open Settings (from the browser menu).",
         NULL, 0, 0 },
     { "link_pin", "link", KIND_DATA, TYPE_PIN, "push-pin.txt", "", 0, "PIN for other devices",
-        "A phone or computer gives it to use this page, the download manager and the torrent page. 4 to 32 letters or digits; longer is safer, and wrong ones are refused for a while after ten. Empty: no PIN, so anyone on your network can change these settings, and the download manager and torrent page work only on the PS5.",
+        "A phone or computer signs in with it once and stays signed in until it changes; the QR code here signs in without typing it. The browser makes up a 4-digit one the first time; yours can be 4 to 32 letters or digits, and wrong ones are refused for a while after ten. No PIN: anyone on your network can change these settings, and the download manager works only on the PS5.",
         NULL, 0, 0 },
     { "adblock", "ads", KIND_FLAG, TYPE_BOOL, "adblock-off", "1", 0, "Ad blocking",
         "Blocks ads and trackers on every site, except the sites where you allow ads. Uses uBlock Origin Lite's network rules, cosmetic filters and scriptlets. Applies at once.",
@@ -783,6 +786,9 @@ gboolean ps5wk_settings_update(const char* body, gboolean json, char** message, 
                 }
             } else
                 ok = !unlink(path) || !fileExists(path);
+        } else if (s->type == TYPE_PIN && !*values[i]) {
+            /* No PIN: an empty file (none at all makes the browser make one up) */
+            ok = writeAtomically(path, "");
         } else if (!*values[i] || !strcmp(values[i], s->fallback)) { /* the default: no file */
             ok = !unlink(path) || !fileExists(path);
         } else {
@@ -881,72 +887,46 @@ const char ps5wk_settings_page[] =
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
     "<title>Browser settings</title>\n"
     "<script>if(location.protocol=='parallax:'||location.hostname=='127.0.0.1'||location.hostname=='localhost')document.documentElement.className='tv'</script>\n"
-    "<style>\n"
-    ":root{color-scheme:light dark;--bg:#f7f5ff;--fg:#14113d;--muted:#5a5584;--card:#fff;--line:#dcd6f7;--accent:#6d0efd;--on:#fff;--warn:#a04b00;--focus:#d10aa6}\n"
-    "@media(prefers-color-scheme:dark){:root{--bg:#07061f;--fg:#f4f2ff;--muted:#b9b5e0;--card:#110f35;--line:#2b2766;--accent:#a77bff;--on:#01001a;--warn:#ffb648;--focus:#ff5cd6}}\n"
-    ":root.tv{color-scheme:dark;--bg:#07061f;--fg:#f4f2ff;--muted:#b9b5e0;--card:#110f35;--line:#2b2766;--accent:#a77bff;--on:#01001a;--warn:#ffb648;--focus:#ff5cd6}\n"
-    "*{box-sizing:border-box}\n"
-    "[hidden]{display:none!important}\n"
-    "html{font-size:clamp(16px,1.25vw,26px)}\n"
-    "body{margin:0;background:var(--bg);color:var(--fg);font:1rem/1.45 -apple-system,system-ui,sans-serif}\n"
-    "::selection{background:var(--accent);color:var(--on)}\n"
-    "main{max-width:62rem;margin:0 auto;padding:1rem 16px 3rem}\n"
-    "header{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-bottom:.9rem}\n"
-    "header img{width:2.6rem;height:2.6rem;margin:-.2rem}\n"
-    "h1{font-size:1.6rem;margin:0;flex:1}\n"
-    "h1 span{display:block;font-size:.8rem;font-weight:600;color:var(--muted);letter-spacing:.02em}\n"
-    "h2{font-size:.9rem;margin:1.5rem 0 .4rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}\n"
+    "<style>" PS5WK_UI_CSS
     "#side{display:contents}\n"
-    "nav{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:.5rem}\n"
-    "nav button{text-align:left}\n"
-    "nav button[aria-current=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,transparent);font-weight:600}\n"
-    "nav .badge{margin-left:.5rem;border-color:var(--accent);color:var(--accent);font-weight:600}\n"
+    "#nav{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:.5rem}\n"
+    "#nav button{justify-content:flex-start;text-align:left}\n"
+    "#nav button[aria-current=true]{border-color:var(--accent);background:var(--tint);font-weight:600}\n"
+    "#nav .badge{margin-left:.5rem;border-color:var(--accent);color:var(--accent);font-weight:600}\n"
     "#live{position:sticky;top:0;z-index:2;background:var(--bg)}\n"
     "#status{margin:0;padding:.35rem 0;font-weight:600}\n"
     "#status:empty{display:none}\n"
     "#status.new{animation:said 1.4s ease-out}\n"
     "@keyframes said{from{color:var(--accent)}}\n"
-    "@media(prefers-reduced-motion:reduce){#status.new{animation:none}}\n"
     "#banner{border:2px solid var(--warn);border-radius:.8rem;padding:.6rem .8rem;margin:.2rem 0 .6rem;background:var(--card)}\n"
     "#banner p{margin:0 0 .5rem}\n"
-    ".panel{background:var(--card);border:1px solid var(--line);border-radius:.8rem;padding:0 1rem;margin:.5rem 0}\n"
+    ".panel{padding:0 1rem;margin:.5rem 0}\n"
     ".panel.pad{padding:.9rem 1rem}\n"
     ".pad>p:first-child{margin-top:0}\n"
     ".row{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.2rem;padding:.8rem 0;border-bottom:1px solid var(--line)}\n"
     ".panel>.row:last-child,.panel>.rows:last-child>.row:last-child{border-bottom:0}\n"
     ".txt{flex:1 1 20rem;min-width:0}\n"
-    ".name{display:flex;flex-wrap:wrap;align-items:baseline;gap:.2rem .6rem;font-weight:600;font-size:1.08rem}\n"
-    ".badge{font-size:.8rem;font-weight:400;padding:.05rem .55rem;border-radius:1rem;border:1px solid var(--line);color:var(--muted);white-space:nowrap}\n"
+    ".name{display:flex;flex-wrap:wrap;align-items:baseline;gap:.2rem .6rem;font-size:1.08rem}\n"
     ".badge.wait{border-color:var(--warn);color:var(--warn);font-weight:600}\n"
-    ".help{color:var(--muted);margin:.2rem 0 0;font-size:.94rem;max-width:42rem}\n"
+    ".help{margin:.2rem 0 0;max-width:42rem}\n"
     ".pad .help{margin:.3rem 0 .6rem}\n"
     ".pad>:last-child{margin-bottom:0}\n"
     ".panel>.pad{padding:.8rem 0}\n"
     ".row.overridden .seg{opacity:.55}\n"
-    ".seg{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;max-width:100%}\n"
     ".wide{flex:1 1 100%}\n"
-    ".seg:empty{display:none}\n"
-    "button,input{font:inherit;color:inherit}\n"
-    "button{min-height:2.5rem;padding:.4rem .95rem;border-radius:.6rem;border:2px solid var(--line);background:transparent;cursor:pointer}\n"
-    "button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}\n"
-    "button.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}\n"
-    "button.danger{border-color:var(--warn);color:var(--warn)}\n"
-    "button.armed{background:var(--warn);border-color:var(--warn);color:var(--on)}\n"
-    "button:disabled{opacity:.5;cursor:default}\n"
     "button.more{order:1;margin-left:auto;min-height:1.8rem;padding:0 .7rem;border-width:1px;border-radius:1rem;font-size:.85rem;color:var(--accent)}\n"
-    "button:focus,input:focus{outline:5px solid var(--focus);outline-offset:3px}\n"
-    "input{flex:1;min-width:10rem;min-height:2.5rem;padding:.4rem .8rem;border:2px solid var(--line);border-radius:.6rem;background:var(--bg);caret-color:var(--accent)}\n"
-    "#phone svg,#tLanRow svg{flex:none;width:11rem;height:11rem;border-radius:.6rem}\n"
-    "#tLanRow code{display:block;margin-top:.3rem;font-size:1.15rem;font-weight:600;color:var(--fg)}\n"
+    "input{flex:1;min-width:10rem}\n"
+    "#phone svg{flex:none;width:11rem;height:11rem;border-radius:.6rem}\n"
     "#phone code{display:block;margin-top:.3rem;font-size:1.15rem;font-weight:600;color:var(--fg)}\n"
-    ".note{color:var(--muted);font-size:.94rem;max-width:42rem}\n"
-    "code{word-break:break-all}\n"
+    ".note{max-width:42rem}\n"
     ".sizes{width:100%;border-collapse:collapse;margin:.2rem 0 .8rem}.sizes td{padding:.3rem 0;border-bottom:1px solid var(--line)}\n"
     ".sizes td:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:1rem}.sizes tr.total td{font-weight:600;border-bottom:0}\n"
+    "@media(max-width:899px){.nav #nav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -16px .5rem;padding:.4rem 16px;scroll-padding:0 16px}\n"
+    ".nav #nav button{flex:none}.nav #nav::-webkit-scrollbar{display:none}}\n"
     "@media(min-width:900px){\n"
     "#app{display:grid;grid-template-columns:14rem minmax(0,1fr);gap:0 1.6rem;align-items:start}\n"
     "#side{display:block;position:sticky;top:.8rem}\n"
-    "nav{flex-direction:column;flex-wrap:nowrap}\n"
+    "#nav{flex-direction:column;flex-wrap:nowrap}\n"
     "#live{position:static}\n"
     "#banner button{flex:1 1 100%}\n"
     ".row>.seg{margin-left:auto;justify-content:flex-end}\n"
@@ -955,9 +935,8 @@ const char ps5wk_settings_page[] =
     ".seg.wide>button.more{order:1;margin-left:auto}\n"
     "#content>section>:first-child{margin-top:0}\n"
     "}\n"
-    "</style></head><body><main>\n"
+    "</style></head><body><script>" PS5WK_UI_NAV_JS "ps5Nav('settings')</script><main>\n"
     "<header><img src=\"/logo.png\" alt=\"\" onerror=\"this.remove()\"><h1><span>Parallax</span>Browser settings</h1><button id=\"back\" hidden>Back to the page</button></header>\n"
-    "<div id=\"pinbox\" class=\"panel pad\" hidden><p>This PS5 asks for the link server's PIN.</p><div class=\"seg\"><input id=\"pin\" inputmode=\"numeric\" autocomplete=\"off\" placeholder=\"PIN\"><button id=\"pinok\" class=\"primary\">OK</button></div></div>\n"
     "<div id=\"app\"><div id=\"side\">\n"
     "<nav id=\"nav\" aria-label=\"Sections\" hidden>\n"
     "<button id=\"n-general\">General</button>\n"
@@ -973,7 +952,7 @@ const char ps5wk_settings_page[] =
     "<section id=\"t-general\" aria-labelledby=\"n-general\">\n"
     "<div class=\"panel\"><div class=\"rows\" data-group=\"general\"></div>\n"
     "<div class=\"row\"><div class=\"txt\"><div class=\"name\">Gamepad mode</div><p class=\"help\">Gives a game the whole controller, with keys on its buttons for keyboard games. Hold △ on the page to turn it on, Options to leave it.</p></div>\n"
-    "<div class=\"seg\"><button id=\"gpOpen\" onclick=\"location.href=(location.protocol=='parallax:'?'parallax://gamepad':'/gamepad')+(pin?'?pin='+encodeURIComponent(pin):'')\">Button mapping</button></div></div></div>\n"
+    "<div class=\"seg\"><button id=\"gpOpen\" onclick=\"location.href=(location.protocol=='parallax:'?'parallax://gamepad':'/gamepad')\">Button mapping</button></div></div></div>\n"
     "<h2>Phone and computer</h2>\n"
     "<div class=\"panel\"><div id=\"phone\" class=\"row\" hidden></div><div class=\"rows\" data-group=\"link\"></div></div>\n"
     "</section>\n"
@@ -1022,7 +1001,6 @@ const char ps5wk_settings_page[] =
     "<div class=\"row\"><div class=\"txt\"><div class=\"name\">UPnP and NAT-PMP</div><p class=\"help\">Asks the router to let people connect to the PS5, which makes most torrents faster. Only the peer port is opened, never the browser’s.</p></div><div class=\"seg\" id=\"tUpnp\"></div></div>\n"
     "<div class=\"row\"><div class=\"txt\"><div class=\"name\">Encryption</div><p class=\"help\">Preferred encrypts connections when the other side can. Required talks only to those that do, which some internet providers need to leave torrents alone, but finds fewer people.</p></div><div class=\"seg\" id=\"tEnc\"></div></div>\n"
     "<div class=\"row\"><div class=\"txt\"><div class=\"name\">Peer port</div><p class=\"help\" id=\"tPortHelp\"></p></div><div class=\"seg wide\"><input id=\"tPort\" inputmode=\"numeric\" aria-label=\"Peer port\" placeholder=\"Picked at random\"><button id=\"tPortSave\" class=\"primary\">Save</button><button id=\"tPortAuto\">Back to a random one</button></div></div>\n"
-    "<div class=\"row\" id=\"tLanRow\" hidden><span id=\"tQr\"></span><div class=\"txt\"><div class=\"name\">From a phone or computer</div><p class=\"help\" id=\"tLan\"></p><code id=\"tUrl\" hidden></code></div></div>\n"
     "</div></div>\n"
     "</section>\n"
     "<section id=\"t-advanced\" aria-labelledby=\"n-advanced\" hidden>\n"
@@ -1039,9 +1017,8 @@ const char ps5wk_settings_page[] =
     "</section>\n"
     "</div></div>\n"
     "<script>\n"
-    "var S=null,pin='',started=0,polling=0,tab='general',open={},slots={};\n"
-    "try{pin=sessionStorage.getItem('ps5pin')||''}catch(e){}\n"
-    "var query=new URLSearchParams(location.search);if(query.get('pin'))pin=query.get('pin');\n"
+    "var S=null,started=0,polling=0,tab='general',open={},slots={};\n"
+    "var query=new URLSearchParams(location.search);\n"
     "var onPS5=location.protocol=='parallax:'||location.hostname=='127.0.0.1'||location.hostname=='localhost';\n"
     "var TABS=['general','ads','storage','downloads','advanced','system'];\n"
     "function $(id){return document.getElementById(id)}\n"
@@ -1049,15 +1026,16 @@ const char ps5wk_settings_page[] =
     "/* The result of every press: beside the sections on a wide screen, stuck to the top on a narrow one. */\n"
     "function say(t){var s=$('status');s.textContent=t||'';s.classList.remove('new');if(t){void s.offsetWidth;s.classList.add('new')}}\n"
     "function api(method,path,body){\n"
-    "  var h={'Accept':'application/json'};if(pin)h['X-PS5-PIN']=pin;if(body)h['Content-Type']='application/json';\n"
+    "  var h={'Accept':'application/json'};if(body)h['Content-Type']='application/json';\n"
     "  return fetch(path,{method:method,headers:h,body:body?JSON.stringify(body):undefined,cache:'no-store'})\n"
-    "    .then(function(r){return r.json().then(function(j){j.code=r.status;return j},function(){return{ok:false,code:r.status,error:'HTTP '+r.status}})});\n"
+    "    .then(function(r){return r.json().then(function(j){j.code=r.status;if(r.status==403)ps5SignedOut(j);return j},function(){return{ok:false,code:r.status,error:'HTTP '+r.status}})});\n"
     "}\n"
     "/* One section at a time: X on a section's button shows it (#advanced in the address opens on one,\n"
     "   #ads/popSiteButton on one with that button focused). */\n"
     "function show(t,keep){\n"
     "  if(TABS.indexOf(t)<0)t='general';tab=t;\n"
     "  TABS.forEach(function(x){$('t-'+x).hidden=x!=t;$('n-'+x).setAttribute('aria-current',String(x==t))});\n"
+    "  var cur=$('n-'+t),row=$('nav');if(row.scrollWidth>row.clientWidth)row.scrollLeft=Math.max(0,cur.offsetLeft-row.offsetLeft-16-(row.clientWidth-cur.offsetWidth)/2);\n"
     "  if(!keep)window.scrollTo(0,0);\n"
     "  if(!onPS5)try{sessionStorage.setItem('ps5tab',t)}catch(e){}\n"
     "}\n"
@@ -1156,16 +1134,14 @@ const char ps5wk_settings_page[] =
     "}\n"
     "function load(focus){\n"
     "  return api('GET','/settings.json').then(function(j){\n"
-    "    if(j.code==403){$('pinbox').hidden=false;say(j.error||'PIN needed');$('pin').focus();return}\n"
     "    if(!j.ok){say(j.error||'Error');return}\n"
-    "    $('pinbox').hidden=true;S=j;started=j.started;render(focus);say(j.status);\n"
+    "    S=j;started=j.started;render(focus);say(j.status);\n"
     "  },function(){say('The PS5 did not answer. Is the browser running?')});\n"
     "}\n"
     "function set(s,value,focus){\n"
     "  var body={};body[s.id]=value;say('Saving…');\n"
     "  api('POST','/settings',body).then(function(j){\n"
-    "    /* a new PIN: this page's requests carry it from now on */\n"
-    "    if(s.type=='pin'&&j.ok!==false&&j.settings){pin=String(value).trim();try{sessionStorage.setItem('ps5pin',pin)}catch(e){}}\n"
+    "    /* a new PIN: the reply signed this device in again with it */\n"
     "    if(j.settings){S=j;render(focus)}\n"
     "    say(j.message||j.error);\n"
     "  },function(){say('The PS5 did not answer.')});\n"
@@ -1205,7 +1181,7 @@ const char ps5wk_settings_page[] =
     "var stPolls=0,stTimer=0;\n"
     "function pollStorage(){if(stTimer||++stPolls>20)return;stTimer=setTimeout(function(){stTimer=0;api('GET','/settings.json').then(function(j){if(!j.ok)return;S.storage=j.storage;if(!j.storage.counting)stPolls=0;renderStorage()})},1000)}\n"
     "function gb(b){return b>=1073741824?(b/1073741824).toFixed(1)+' GB':Math.round(b/1048576)+' MB'}\n"
-    "function dlPost(o,done){var h={'Accept':'application/json','Content-Type':'application/x-www-form-urlencoded'};if(pin)h['X-PS5-PIN']=pin;\n"
+    "function dlPost(o,done){var h={'Accept':'application/json','Content-Type':'application/x-www-form-urlencoded'};\n"
     "  fetch('/dlm',{method:'POST',headers:h,cache:'no-store',body:Object.keys(o).map(function(k){return k+'='+encodeURIComponent(o[k])}).join('&')})\n"
     "    .then(function(r){return r.json()}).then(function(j){if(!j.ok){say(j.error||'That didn’t work');return}done()},function(){say('The PS5 did not answer.')})}\n"
     "function dlReload(then){api('GET','/settings.json').then(function(k){if(k.ok){S=k;renderDownloads();renderTorrents();if(then)then()}})}\n"
@@ -1245,11 +1221,6 @@ const char ps5wk_settings_page[] =
     "  tSeg($('tEnc'),[['enabled','Preferred'],['forced','Required'],['disabled','Off']],t.encryption,'encryption');\n"
     "  tSeg($('tGames'),[['slow','Slow down'],['pause','Pause'],['on','Carry on']],t.games,'games');tSeg($('tNotify'),[[true,'On'],[false,'Off']],t.notify,'notify');$('tGame').hidden=!v.game;$('tGame').textContent=v.game?v.game+' is running':'';\n"
     "  var p=$('tPort');if(document.activeElement!=p)p.value=t.peerPort||'';$('tPortAuto').hidden=!t.peerPort;\n"
-    "  var ip=S.link&&S.link.url?S.link.url.replace(/^http:\\/\\/([^:\\/]+).*$/,'$1'):'';$('tLanRow').hidden=!(v.running&&v.lan&&ip);\n"
-    "  /* on the PS5: the torrent page's address as a QR code, as the link server's above */\n"
-    "  var tq=$('tQr'),tl=S.link&&S.link.torrentUrl;tq.textContent='';if(onPS5&&tl&&S.link.torrentQr&&v.lanPin)tq.appendChild(qrSVG(S.link.torrentQr));\n"
-    "  $('tUrl').hidden=!(onPS5&&tl&&v.lanPin);$('tUrl').textContent=tl||'';\n"
-    "  $('tLan').textContent=v.lanPin?'While the torrent service runs, http://'+ip+':'+v.apiPort+'/ shows the torrents, adds magnet links and .torrent files, and changes the speeds. It asks for the PIN for other devices (Phone and computer).':'The torrent service’s page for other devices needs a PIN: set one under Phone and computer, PIN for other devices. Then http://'+ip+':'+v.apiPort+'/ works while the service runs.';\n"
     "  $('tPortHelp').textContent='Where other people connect to the PS5. '+(v.running&&v.peerPort?'Now '+v.peerPort+(v.dhtNodes?', '+v.dhtNodes+' DHT nodes':'')+'. ':'')+'Forward it on the router (TCP and UDP) if UPnP doesn’t, for faster torrents. Empty: one the service picked at random.'}\n"
     "$('tPortSave').onclick=function(){var n=$('tPort').value.trim();tPost({peerPort:n?n:0},'tPortSave')};\n"
     "$('tPort').onkeydown=function(e){if(e.key=='Enter')$('tPortSave').onclick()};\n"
@@ -1257,10 +1228,8 @@ const char ps5wk_settings_page[] =
     "$('dlClear').onclick=function(){var n=S.downloads.finished;arm(this,'Press again: delete '+n+' file'+(n==1?'':'s'),function(){action('/clear?what=downloads','Deleting…',function(){setTimeout(function(){load('dlClear')},1000)})})};\n"
     "/* Closes this browser page tab, back to the page Settings was opened over; else back. */\n"
     "function goBack(){if(history.length>1)history.back();else if(S&&S.returnUri)location.href=S.returnUri}\n"
-    "$('back').onclick=function(){var h={'Content-Type':'application/x-www-form-urlencoded'};if(pin)h['X-PS5-PIN']=pin;\n"
+    "$('back').onclick=function(){var h={'Content-Type':'application/x-www-form-urlencoded'};\n"
     "  fetch('/browser/page',{method:'POST',headers:h,body:'action=close',cache:'no-store'}).then(function(r){if(!r.ok)goBack()}).catch(goBack)};\n"
-    "$('pinok').onclick=function(){pin=$('pin').value.trim();try{sessionStorage.setItem('ps5pin',pin)}catch(e){}load()};\n"
-    "$('pin').onkeydown=function(e){if(e.key=='Enter')$('pinok').click()};\n"
     "function when(t){return t?new Date(t*1000).toLocaleString():'never'}\n"
     "/* On the PS5: the link server's address now, as a QR code for a phone's camera (dark on white). */\n"
     "function qrSVG(rows){\n"
@@ -1274,7 +1243,7 @@ const char ps5wk_settings_page[] =
     "  var box=$('phone'),l=S.link;box.textContent='';box.hidden=!onPS5||!l;if(box.hidden)return;\n"
     "  var t=el('div','txt');t.appendChild(el('div','name','Send links from your phone'));\n"
     "  if(l.url&&l.qr){box.appendChild(qrSVG(l.qr));t.appendChild(el('p','help','Scan this with your phone\\'s camera, or open'));t.appendChild(el('code',null,l.url));\n"
-    "    if(l.pin)t.appendChild(el('p','help','The page asks for the link server\\'s PIN.'))}\n"
+    "    if(l.pin)t.appendChild(el('p','help',l.pinCode?'The code gives the PIN. Typing the address instead, give the PIN '+l.pinCode+'.':'The page asks for the link server\\'s PIN.'))}\n"
     "  else t.appendChild(el('p','help',l.localOnly?'The link server is set to this PS5 only, so a phone can\\'t reach it. Turn on Link server on the network below, then restart the browser.':'This PS5 has no network address right now.'));\n"
     "  box.appendChild(t);\n"
     "}\n"
@@ -1289,7 +1258,7 @@ const char ps5wk_settings_page[] =
     "}\n"
     "function pollUpdate(){var n=0;(function p(){api('GET','/settings.json').then(function(j){if(!j.ok&&!j.settings)return;S=j;renderUpdate();var s=j.update&&j.update.state;if((s=='checking'||s=='downloading')&&++n<600)setTimeout(p,1500)})})()}\n"
     "$('upCheck').onclick=function(){api('POST','/update?do=check').then(function(j){say(j.ok?'Looking for a newer version…':j.error);setTimeout(pollUpdate,800)},function(){say('The PS5 did not answer.')})};\n"
-    "$('upOpen').onclick=function(){location.href=(location.protocol=='parallax:'?'parallax://update':'/update')+(pin&&location.protocol!='parallax:'?'?pin='+encodeURIComponent(pin):'')};\n"
+    "$('upOpen').onclick=function(){location.href=(location.protocol=='parallax:'?'parallax://update':'/update')};\n"
     "function renderAdblock(){\n"
     "  var a=S.adblock;if(!a)return;\n"
     "  $('abSite').hidden=!a.site;\n"

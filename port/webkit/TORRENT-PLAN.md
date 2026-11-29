@@ -5,8 +5,10 @@ the Mac and the console. Phase 2's first pass works on the console: a
 `.torrent` from a page to an installed app, and a magnet link, each going
 on with the browser closed (results below). Left in phase 2: the checks
 listed under "Not checked on the console yet" (now only the 503), and the
-log watch. Phase 3 (the settings, `/dlm`, quit on close) and phase 5 (the
-LAN page) are done and checked on the console; phase 4 is done but for
+log watch. Phase 3 (the settings, `/dlm`, quit on close) is done and
+checked on the console. Phase 5 (the LAN page) was done, then dropped:
+torrents from a phone are in Downloads (`/dlm`) and the daemon listens on
+loopback only (*Decided* 7). Phase 4 is done but for
 exFAT on USB, which needs a drive to measure (2026-11-29, results below).
 
 ## Goal
@@ -33,7 +35,8 @@ to another drive). Torrents keep going when the browser is closed.
   doesn't link WebKit, so it stays small and builds without the WebKit tree.
 - **The browser talks to it over loopback HTTP + JSON,** like
   `common/ps5launchers.c` talks to ShadowMountPlus and Kraken Mount: easy to
-  test with `curl`, and the same API serves the daemon's LAN page (phase 5).
+  test with `curl`. Loopback only: a phone or computer goes through the
+  browser's `/dlm` (*Decided* 7).
 - **Finished torrents go through the jobs we already have:** the browser
   sends the download service a `job` (extract, install, image, move) on the
   finished files, as for an HTTP download. The daemon only downloads and
@@ -94,8 +97,7 @@ ps5browser (title) --HTTP 127.0.0.1:<api>--> parallax-torrent.elf --peers--> int
     browser reads that file. `/api/status` answers
     `"app": "parallax-torrent"`, and the browser checks that before it sends
     the token, so it never takes another program on that port for the
-    daemon. The port also serves the LAN page to other devices, under the
-    link server's rules (*The LAN page*). UPnP never opens this port on the
+    daemon. It is on 127.0.0.1 only. UPnP never opens this port on the
     router, only the peer port.
   - **Peers:** not 6881-6889, every client's default, which some ISPs slow
     down. At first start the daemon picks a random port in 20000-60000
@@ -507,8 +509,7 @@ Each phase ends with a check on the console. Times are rough.
   also shows whether the service runs, its peer port and DHT nodes.
   - They are the console's, not a PS5 user's: `/data/ps5webkit/torrents.ini`.
   - "Torrents" and "keep going" are the browser's. The rest are the
-    daemon's own (`settings.json`), which its LAN page (phase 5) can
-    change too. A change made in the browser is marked pending and sent
+    daemon's own (`settings.json`). A change made in the browser is marked pending and sent
     when the daemon next answers (at once if it runs). With nothing
     pending, the browser takes the daemon's values each time it connects,
     and every 5 s while the settings are shown.
@@ -524,7 +525,8 @@ Each phase ends with a check on the console. Times are rough.
 - **`/dlm`** (the phone's page, `parallax://downloads` on the TV):
   - "Add a torrent": a magnet link, with the folder (the default, this
     user's Downloads or a favourite), or an `http(s)` address of a
-    `.torrent`, which downloads like a link and is handed on.
+    `.torrent`, which downloads like a link and is handed on. On the TV
+    and on a phone or computer alike.
   - Magnet links a page opened ("Add this torrent?") as cards too: add
     into a folder, or not.
   - The torrents, with what the TV offers: pause, resume, check the files,
@@ -607,7 +609,20 @@ Each phase ends with a check on the console. Times are rough.
   (there was none). Until then a torrent saved to an exFAT drive writes
   pieces where they fall.
 
-### 5. The LAN page (a few days)
+### 5. The LAN page (a few days): dropped
+
+**Dropped (2026-11-29), after it was done.** A phone reached it through
+the browser anyway (the link server's QR code, `/torrents`, the app bar),
+because the daemon ends itself with nothing to do and its port isn't
+always there; with the browser closed, nothing led to it but a bookmark.
+It did nothing `/dlm` doesn't, but take a `.torrent` file from the phone.
+And it was a second door on the LAN with its own PIN check. So the daemon
+listens on 127.0.0.1 only, `lanpage.hpp`, the LAN PIN check, `--data`, the
+link server's `/torrents` and the torrent QR code in Settings went, and
+the app bar's tabs are Send link, Downloads and Settings. `http.cpp`
+keeps its limits for other addresses, and the daemon's gate lets no body
+in from one. `torrent-test.py`'s `lan` checks became `loopback_only`
+(118 checks in all). What follows is the record of what was built.
 
 The daemon serves its own page at `http://<ps5>:<port>/` (9041 unless it had
 to fall back), so torrents can be managed from a phone or a computer while
@@ -767,4 +782,16 @@ the browser is closed.
 2. Torrents are on by default.
 3. Downloading and seeding go on after the browser closes, by default. The
    daemon ends itself once nothing is left to do.
-4. The LAN page is wanted: phase 5.
+4. ~~The LAN page is wanted: phase 5.~~ Dropped: 7.
+5. A PIN by default, so the phone pages work at once: with no
+   `push-pin.txt` the browser makes up a random 4-digit one at start
+   (not one fixed PIN, which every console would share). Settings shows
+   it and the QR code carries it (`?pin=`); "No PIN" leaves an empty file.
+6. ~~The phone's way in is `http://<PS5>:9040/torrents` on the link server,
+   which is up whenever the browser is: it starts the service if needed
+   and sends the phone on to 9041. Settings' QR code and the Torrents tab
+   of the phone pages' app bar point there. An open LAN page keeps the service from ending.~~
+   Dropped with the LAN page: 7.
+7. No LAN page (phase 5 dropped): torrents from a phone or computer are in
+   Downloads on the link server (`/dlm`, with the PIN), with "Add a
+   torrent" there as on the TV. The daemon listens on 127.0.0.1 only.

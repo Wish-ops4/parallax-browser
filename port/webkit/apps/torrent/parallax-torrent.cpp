@@ -27,20 +27,10 @@
  * For development, files in the state folder (elfldr passes no arguments):
  *   debug        as --debug
  *
- * The LAN page (TORRENT-PLAN.md phase 5): GET / is a page for a phone or a
- * computer (lanpage.hpp), whose requests to the API carry the link
- * server's PIN instead of the token (X-PS5-PIN, or ?pin=). The link
- * server's files decide, in the folder above the state folder
- * (/data/ps5webkit; --data on the Mac): with push-off there at start, the
- * API listens on loopback only; push-pin.txt holds the PIN, read again when
- * it changes. Without a PIN (or with push-off made later) the LAN gets the
- * page and /api/status, nothing else, as /dlm on the link server. From the
- * LAN: no /api/quit, no adding by a path on the console, save paths only
- * in the download folder (the save_path setting) and folders in it, and
- * only the speed, seeding, games and notify settings. Five wrong PINs from
- * an address and it waits a minute; ten in a minute from the whole LAN and
- * every PIN is refused for five. A LAN request's body is only read once its
- * header has the PIN (http.hpp).
+ * Loopback only: the browser is the way in, for a phone or a computer too
+ * (Downloads on the link server, with its PIN). The daemon had a page of
+ * its own for the LAN (TORRENT-PLAN.md phase 5), dropped: no one would
+ * open it with the browser closed, and it was a second door with a PIN.
  * On the Mac only (the tests): --free-mb <n> for the free space every drive
  * has; the debug-app file holds the title ID of a game "in front".
  *
@@ -64,7 +54,6 @@
  */
 #include "http.hpp"
 #include "json.hpp"
-#include "lanpage.hpp"
 
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
@@ -138,7 +127,6 @@ long long gFakeFreeMB = -1; /* --free-mb (the Mac's tests) */
 const long long kSpaceReserve = 128LL << 20; /* left free on the drive */
 const char* const kBrowserTitle = "PPSA99207";
 bool gDebug = false; /* --debug: every alert, peers and trackers too, into the log */
-std::string gDataDir; /* the link server's files (push-off, push-pin.txt): gDir's parent, or --data */
 
 /* ---- the log ---------------------------------------------------------- */
 
@@ -839,48 +827,6 @@ static std::string sizeText(long long bytes)
     return text;
 }
 
-/* The link server's rules for the LAN (push-off, push-pin.txt). */
-struct Lan {
-    bool listening = false; /* on every address (no push-off at start) */
-    bool off = false;       /* push-off now */
-    std::string pin;        /* "" none */
-    std::chrono::steady_clock::time_point checked {};
-    struct Tries {
-        int wrong = 0;
-        std::chrono::steady_clock::time_point until {};
-    };
-    std::map<std::string, Tries> tries; /* by address */
-    /* Every address together: a device can have many. */
-    int wrongNow = 0;
-    std::chrono::steady_clock::time_point wrongSince {}, allUntil {};
-
-    void refresh()
-    {
-        auto now = std::chrono::steady_clock::now();
-        if (now - checked < std::chrono::seconds(2) && checked.time_since_epoch().count())
-            return;
-        checked = now;
-        struct stat st;
-        off = stat((gDataDir + "/push-off").c_str(), &st) == 0;
-        /* Read each time (every 2 s at most): a stamp can miss a change. */
-        std::string text;
-        std::ifstream f(gDataDir + "/push-pin.txt");
-        std::getline(f, text);
-        size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
-        pin = a == std::string::npos ? "" : text.substr(a, b - a + 1);
-    }
-};
-
-/* A save path the LAN may give: the download folder or one in it, no "..". */
-bool lanSavePath(const std::string& p, std::string folder)
-{
-    while (folder.size() > 1 && folder.back() == '/')
-        folder.pop_back();
-    bool inside = p == folder || p == folder + "/" || p.compare(0, folder.size() + 1, folder + "/") == 0;
-    return !folder.empty() && inside && p.find("/../") == std::string::npos && (p.size() < 3 || p.compare(p.size() - 3, 3, "/..") != 0)
-        && p.find("/./") == std::string::npos && (p.size() < 2 || p.compare(p.size() - 2, 2, "/.") != 0) && p.size() < 900;
-}
-
 volatile sig_atomic_t gSignal = 0;
 void onSignal(int sig) { gSignal = sig; }
 
@@ -925,9 +871,6 @@ private:
     static bool hasWork(const std::vector<lt::torrent_status>&);
 
     pt::Response handle(const pt::Request&);
-    /* From the LAN: the PIN; "" and authorized, or why not. */
-    std::string lanAuthorize(const pt::Request&, bool& authorized);
-    bool gate(const pt::Request&, pt::Response&);
     pt::Response apiStatus(bool full);
     pt::Response apiAdd(const Json&);
     pt::Response apiTorrent(const std::string& id);
@@ -951,7 +894,6 @@ private:
     bool m_idle = false;
     std::string m_lastSnapshot;
     GameWatch m_gameWatch;
-    Lan m_lan;
     std::string m_game;       /* what applySettings last saw: "" none */
     bool m_gamePaused = false; /* the session, for a game */
     bool m_checkSpace = false; /* at the next tick (a resume, metadata) */
@@ -1443,8 +1385,8 @@ void Daemon::tick()
 
 /* ---- the API ------------------------------------------------------------- */
 
-/* The link server's rule (TORRENT-PLAN.md, the LAN page): a name a web
- * page's DNS can't point at us. */
+/* A name a web page's DNS can't point at us (the link server's rule): a
+ * page in the browser can't rebind its own name to 127.0.0.1. */
 bool goodHost(const std::string& hostHeader)
 {
     std::string host = hostHeader;
@@ -1471,75 +1413,10 @@ bool goodHost(const std::string& hostHeader)
     return false;
 }
 
-std::string Daemon::lanAuthorize(const pt::Request& req, bool& authorized)
-{
-    m_lan.refresh();
-    auto now = std::chrono::steady_clock::now();
-    std::string pin = req.header("x-ps5-pin");
-    if (pin.empty())
-        pin = req.param("pin");
-    if (m_lan.off)
-        return "push-off: the PS5 lets no other device in (Settings, Link server on the network)";
-    if (m_lan.pin.empty())
-        return "no PIN: set one in the browser's Settings (Phone and computer) to use this page";
-    if (now < m_lan.allUntil)
-        return "too many wrong PINs on this network: wait five minutes";
-    Lan::Tries& t = m_lan.tries[req.peer];
-    if (now < t.until)
-        return "too many wrong PINs: wait a minute";
-    if (pin.empty())
-        return "PIN needed";
-    if (sameSecret(pin, m_lan.pin)) {
-        t.wrong = 0;
-        authorized = true;
-        return "";
-    }
-    if (++t.wrong >= 5) {
-        t.wrong = 0;
-        t.until = now + std::chrono::seconds(60);
-        say("LAN: five wrong PINs from %s: refused for a minute", req.peer.c_str());
-    }
-    if (now - m_lan.wrongSince > std::chrono::seconds(60)) {
-        m_lan.wrongSince = now;
-        m_lan.wrongNow = 0;
-    }
-    if (++m_lan.wrongNow >= 10) {
-        m_lan.wrongNow = 0;
-        m_lan.allUntil = now + std::chrono::minutes(5);
-        say("LAN: ten wrong PINs in a minute: every PIN refused for five minutes");
-    }
-    if (m_lan.tries.size() > 256) { /* the ones with nothing to remember */
-        for (auto i = m_lan.tries.begin(); i != m_lan.tries.end();)
-            i = i->second.wrong == 0 && now >= i->second.until ? m_lan.tries.erase(i) : std::next(i);
-        if (m_lan.tries.size() > 4096)
-            m_lan.tries.clear(); /* the limit for the whole LAN still holds */
-    }
-    return "wrong PIN";
-}
-
-/* A LAN request with its header in: its body is only read with the PIN
- * (or the token). The page and /api/status need neither. */
-bool Daemon::gate(const pt::Request& req, pt::Response& out)
-{
-    const std::string& p = req.path;
-    const std::string& length = req.header("content-length");
-    if ((length.empty() || length == "0") && (p == "/" || p == "/index.html" || p == "/api/status" || req.method == "OPTIONS"))
-        return true; /* the handler answers (or refuses) these */
-    if (sameSecret(req.header("x-ps5wk-token"), m_token))
-        return true;
-    bool authorized = false;
-    std::string why = lanAuthorize(req, authorized);
-    if (authorized)
-        return true;
-    out = reply(403, fail(why).set("pin", !m_lan.off && !m_lan.pin.empty()));
-    return false;
-}
-
 pt::Response Daemon::handle(const pt::Request& req)
 {
-    bool lan = !req.loopback;
-    if (lan)
-        m_lan.refresh();
+    if (!req.loopback)
+        return reply(403, fail("only from the PS5")); /* it listens on 127.0.0.1 */
     const std::string& host = req.header("host");
     if (!host.empty() && !goodHost(host))
         return reply(403, fail("refused: Host \"" + host + "\""));
@@ -1552,17 +1429,6 @@ pt::Response Daemon::handle(const pt::Request& req)
     const std::string& p = req.path;
     bool get = req.method == "GET", post = req.method == "POST";
 
-    /* The LAN page; on the console itself, Downloads in the browser. */
-    if (p == "/" || p == "/index.html") {
-        if (!get)
-            return reply(405, fail("GET only"));
-        pt::Response r { 200, kLanPage, "text/html; charset=utf-8" };
-        return r;
-    }
-    /* From the LAN: the link server's PIN instead of the token. */
-    std::string lanRefused;
-    if (lan && !authorized)
-        lanRefused = lanAuthorize(req, authorized);
     if (p == "/api/status") {
         if (!get)
             return reply(405, fail("GET only"));
@@ -1571,7 +1437,7 @@ pt::Response Daemon::handle(const pt::Request& req)
     if (p.compare(0, 5, "/api/") != 0)
         return reply(404, fail("no such page"));
     if (!authorized)
-        return reply(403, fail(lan ? lanRefused : "wrong or missing X-PS5WK-Token").set("pin", lan && !m_lan.off && !m_lan.pin.empty()));
+        return reply(403, fail("wrong or missing X-PS5WK-Token"));
 
     Json body = Json::object();
     if (post && !req.body.empty()) {
@@ -1589,13 +1455,6 @@ pt::Response Daemon::handle(const pt::Request& req)
     if (p == "/api/settings") {
         if (get)
             return reply(200, m_settings.toJson());
-        if (post && lan) {
-            for (auto& kv : body.members()) {
-                static const char* const lanKeys[] = { "download_limit", "upload_limit", "seed", "seed_ratio", "seed_minutes", "games", "notify" };
-                if (std::find_if(std::begin(lanKeys), std::end(lanKeys), [&](const char* k) { return kv.first == k; }) == std::end(lanKeys))
-                    return reply(403, fail("\"" + kv.first + "\" can only be changed on the PS5"));
-            }
-        }
         if (post)
             return apiSettings(body);
         return reply(405, fail("GET or POST"));
@@ -1605,20 +1464,11 @@ pt::Response Daemon::handle(const pt::Request& req)
             return reply(405, fail("POST only"));
         if (!m_stopWhy.empty())
             return reply(503, fail("the daemon is ending"));
-        if (lan) {
-            if (!body["path"].isNull())
-                return reply(403, fail("from another device: a magnet link or a .torrent's contents, not a path"));
-            const Json& save = body["save_path"];
-            if (!save.isNull() && !(save.isString() && lanSavePath(save.string(), m_settings.savePath)))
-                return reply(403, fail("from another device: save_path must be the download folder (" + m_settings.savePath + ") or a folder in it"));
-        }
         return apiAdd(body);
     }
     if (p == "/api/quit") {
         if (!post)
             return reply(405, fail("POST only"));
-        if (lan)
-            return reply(403, fail("only from the PS5"));
         stop("asked to (/api/quit)");
         return reply(200, Json::object().set("ok", true));
     }
@@ -1644,8 +1494,6 @@ pt::Response Daemon::handle(const pt::Request& req)
 pt::Response Daemon::apiStatus(bool full)
 {
     Json j = Json::object().set("app", "parallax-torrent").set("version", kVersion);
-    m_lan.refresh();
-    j.set("lan", Json::object().set("listening", m_lan.listening).set("off", m_lan.off).set("pin", !m_lan.pin.empty()));
     if (!full)
         return reply(200, j);
     auto all = statuses();
@@ -1976,9 +1824,7 @@ int Daemon::run()
         return 1;
 
     std::string why;
-    m_lan.refresh();
-    m_lan.listening = !m_lan.off;
-    int port = m_http.listen(m_lan.listening ? "0.0.0.0" : "127.0.0.1", kApiFirst, kApiLast, why);
+    int port = m_http.listen("127.0.0.1", kApiFirst, kApiLast, why);
     if (!why.empty())
         say("API: %s", why.c_str());
     if (port < 0) {
@@ -2005,16 +1851,16 @@ int Daemon::run()
         say("can't write the port file: %s", strerror(errno));
         return 1;
     }
-    if (m_lan.listening)
-        say("API on port %d, the LAN page at http://<this PS5>:%d/ (%s)", port, port,
-            m_lan.pin.empty() ? "no PIN in push-pin.txt: the page asks for one" : "with the link server's PIN");
-    else
-        say("API on 127.0.0.1:%d (push-off: no LAN page)", port);
+    say("API on 127.0.0.1:%d", port);
 
     tick(); /* knows at once whether there's anything to do */
     auto lastTick = std::chrono::steady_clock::now();
     auto handler = [this](const pt::Request& r) { return handle(r); };
-    auto gateFn = [this](const pt::Request& r, pt::Response& out) { return gate(r, out); };
+    /* Nothing comes from the LAN (loopback only): were it to, no body. */
+    auto gateFn = [](const pt::Request&, pt::Response& out) {
+        out = reply(403, fail("only from the PS5"));
+        return false;
+    };
     while (m_stopWhy.empty()) {
         try {
             m_http.poll(200, handler, gateFn);
@@ -2064,16 +1910,10 @@ int main(int argc, char** argv)
             gIdleSeconds = std::max(1, atoi(argv[++i]));
         else if (a == "--debug")
             gDebug = true;
-        else if (a == "--data" && i + 1 < argc)
-            gDataDir = argv[++i];
 #ifdef __APPLE__
         else if (a == "--free-mb" && i + 1 < argc)
             gFakeFreeMB = std::max(0LL, atoll(argv[++i]));
 #endif
-    }
-    if (gDataDir.empty()) {
-        size_t slash = gDir.find_last_of('/');
-        gDataDir = slash == std::string::npos || slash == 0 ? std::string("/") : gDir.substr(0, slash);
     }
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, onSignal);

@@ -800,7 +800,7 @@ static void updateSnapshot(void)
             continue;
         done++;
         if (!titleSees(d))
-            continue; /* the phone page serves the user's downloads folder only */
+            continue; /* GET /downloads/<name> serves the user's downloads folder only */
         g_string_append(finished, names->len ? ",{\"file\":" : "{\"file\":");
         ps5wk_json_string(finished, d->r.file);
         g_string_append_printf(finished, ",\"size\":%" G_GINT64_FORMAT ",\"sha256\":", d->r.size);
@@ -3000,6 +3000,8 @@ static void updateManagerSnapshot(void)
         g_string_append_printf(out, ",\"connecting\":%s,\"retryIn\":%.0f,\"archive\":%s,\"started\":%" G_GINT64_FORMAT ",\"finished\":%" G_GINT64_FORMAT,
             d->r.state == PS5WK_DL_RUNNING && !d->responded ? "true" : "false", d->retryTimer ? MAX(0, (d->retryAt - now) / 1e6) : 0.0,
             isArchiveName(d->r.file) ? "true" : "false", d->r.started, d->r.finished);
+        if (d->r.state == PS5WK_DL_DONE && titleSees(d))
+            g_string_append(out, ",\"saveable\":true"); /* GET /downloads/<file> on the link server */
         jsonKey(out, "error", d->r.error);
         jsonKey(out, "after", d->r.after);
         jsonKey(out, "job", d->r.job);
