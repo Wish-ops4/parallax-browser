@@ -1545,15 +1545,37 @@ static void torrentFileAdded(const char* error, const char* id, gboolean existin
     }
 }
 
-/* d, a finished .torrent: to the torrent service, its files into d's
- * folder. TRUE when it went (no "Downloaded" notice, no job after). */
+static void showAsk(unsigned id);
+static gboolean askClashes(const PS5WKTorrentAsk* a, const char* folder);
+static void addAsked(const PS5WKTorrentAsk* a, const char* dir);
+
+/* d, a finished .torrent: "Add this torrent?" with what it holds, its
+ * files into d's folder unless another is chosen (the .torrent stays
+ * where it is). TRUE when it went that way (no "Downloaded" notice, no job
+ * after). One that can't be read as a torrent goes to the service, which
+ * says why. */
 static gboolean handToTorrents(Download* d)
 {
     if (!ps5wk_torrents_enabled() || !isTorrentFile(d) || d->r.size > 16 * 1024 * 1024 || windingDown)
         return FALSE;
     char* path = pathIn(d, FALSE);
     const char* into = d->r.moveTo ? d->r.moveTo : folderOf(d);
-    spike_log("[dl] %u: a .torrent: to the torrent service (its files into %s)", d->r.id, into);
+    gboolean full = FALSE;
+    unsigned id = ps5wk_torrents_ask_file(path, into, d->r.id, &full);
+    if (id) {
+        spike_log("[dl] %u: a .torrent: asking (its files into %s unless another folder is chosen)", d->r.id, into);
+        g_free(path);
+        updateManagerSnapshot();
+        ps5wk_browser_downloads_changed();
+        showAsk(id);
+        return TRUE;
+    }
+    if (full) {
+        g_free(path);
+        notice("Too many torrents wait in Downloads: %s stays a file", d->r.file);
+        return FALSE;
+    }
+    spike_log("[dl] %u: a .torrent that can't be read: to the torrent service (its files into %s)", d->r.id, into);
     ps5wk_torrents_add_file(path, into, torrentFileAdded, GUINT_TO_POINTER(d->r.id));
     g_free(path);
     notice(ps5wk_torrents_running() ? "Adding the torrent %s…" : "Starting the torrent service for %s…", d->r.file);
@@ -3039,6 +3061,13 @@ static void updateManagerSnapshot(void)
         g_string_append_printf(out, "%s{\"id\":%u", i ? "," : "", a->id);
         jsonKey(out, "name", a->name);
         jsonKey(out, "hash", a->hash);
+        if (a->file) {
+            jsonKey(out, "sample", a->sample ? a->sample : "");
+            jsonKey(out, "folder", a->folder ? a->folder : "");
+            g_string_append_printf(out, ",\"file\":true,\"size\":%" G_GINT64_FORMAT ",\"count\":%d", a->size, a->count);
+        }
+        if (askClashes(a, a->file ? a->folder : settings.folder ? settings.folder : PS5WK_DOWNLOADS_DIR))
+            jsonKey(out, "clash", a->top);
         g_string_append_c(out, '}');
     }
     g_string_append(out, "]");
@@ -4109,12 +4138,17 @@ static void torrentDetails(const PS5WKTorrent* t, BUIDetails* out)
 static void askRow(const PS5WKTorrentAsk* a, BUIRow* r)
 {
     r->title = a->name;
-    r->url = "A magnet link";
+    r->url = a->file ? "A .torrent file" : "A magnet link";
     snprintf(r->kind, sizeof r->kind, "TOR");
     r->progress = -1;
     r->tone = BUI_TONE_WARN;
     snprintf(r->state, sizeof r->state, "Add torrent?");
-    snprintf(r->detail, sizeof r->detail, "X chooses the folder");
+    if (a->file && a->size >= 0) {
+        char size[32];
+        formatBytes(size, sizeof size, a->size);
+        snprintf(r->detail, sizeof r->detail, "%s in %d file%s · X chooses the folder", size, a->count, a->count == 1 ? "" : "s");
+    } else
+        snprintf(r->detail, sizeof r->detail, "X chooses the folder");
 }
 
 void ps5wk_downloads_row(unsigned index, BUIRow* r)
@@ -4796,15 +4830,52 @@ static void taskChoices(BUIChoices* out, Task* t)
     addChoice(out, CT_CLEAR, BUI_TONE_PLAIN, FALSE, "Clear it from the list", NULL);
 }
 
-/* A magnet link a page opened: "Add this torrent?", and where its files go. */
+/* What the torrent would make in folder is there already. */
+static gboolean askClashes(const PS5WKTorrentAsk* a, const char* folder)
+{
+    if (!a->top || !*a->top || !folder)
+        return FALSE;
+    char* path = g_build_filename(folder, a->top, NULL);
+    struct stat st;
+    gboolean there = lstat(path, &st) == 0;
+    g_free(path);
+    return there;
+}
+
+/* A magnet link a page opened, or a .torrent a page gave: "Add this
+ * torrent?", what it holds, and where its files go. A folder that has a
+ * file or folder of its name already asks for a second press: libtorrent
+ * carries on from the same files, and writes over others of that name. */
 static void askTorrentChoices(BUIChoices* out, const PS5WKTorrentAsk* a)
 {
     snprintf(out->title, sizeof out->title, "Add this torrent?");
     addLine(out, BUI_TONE_PLAIN, "%s", a->name);
-    addLine(out, BUI_TONE_PLAIN, "A magnet link · %s", a->hash);
-    if (!ps5wk_torrents_running())
+    if (a->file) {
+        char size[32] = "?";
+        if (a->size >= 0)
+            formatBytes(size, sizeof size, a->size);
+        addLine(out, BUI_TONE_PLAIN, "A .torrent · %s in %d file%s: %s%s", size, a->count, a->count == 1 ? "" : "s", a->sample ? a->sample : "",
+            a->count > 3 ? "…" : "");
+    } else
+        addLine(out, BUI_TONE_PLAIN, "A magnet link · %s", a->hash);
+    if (askClashes(a, a->file ? a->folder : settings.folder ? settings.folder : PS5WK_DOWNLOADS_DIR))
+        addLine(out, BUI_TONE_WARN, "%s is in that folder already: the torrent writes over it unless it's the same", a->top);
+    else if (!ps5wk_torrents_running())
         addLine(out, BUI_TONE_PLAIN, "The torrent service starts for it, and goes on while the browser is closed");
+    if (a->file && a->folder) {
+        char* name = ps5wk_files_place_name(a->folder);
+        addFolder(out, a->folder, BUI_TONE_ACTIVE, name, "Where its .torrent went");
+        g_free(name);
+    }
     addSaveFolders(out);
+    for (int i = 0; i < out->count; i++) {
+        BUIChoice* c = &out->choices[i];
+        int f = c->id - CD_SAVE;
+        if (c->id >= CD_SAVE && c->id < CD_SAVE_LAST && askClashes(a, dlChosen.folders[f])) {
+            c->confirm = TRUE;
+            snprintf(c->detail, sizeof c->detail, "Has %s already: written over unless it's the same", a->top);
+        }
+    }
     addChoice(out, CD_DONT, BUI_TONE_WARN, FALSE, "Don't add it", NULL);
     snprintf(out->circle, sizeof out->circle, "Don't add it"); /* ps5wk_downloads_choices_back */
 }
@@ -4961,7 +5032,7 @@ static const char* manageTorrent(const char* action, GHashTable* params)
         if (!ps5wk_torrents_enabled())
             return "Torrents are off (Settings, Downloads)";
         const char* magnet = a ? a->magnet : textParam(params, "magnet");
-        if (!magnet || !ps5wk_torrents_is_magnet(magnet) || strlen(magnet) > 8192)
+        if (!a && (!magnet || !ps5wk_torrents_is_magnet(magnet) || strlen(magnet) > 8192))
             return "That isn't a magnet link";
         if (!dir)
             dir = settings.folder ? settings.folder : PS5WK_DOWNLOADS_DIR;
@@ -4972,10 +5043,11 @@ static const char* manageTorrent(const char* action, GHashTable* params)
         if (!id)
             return ps5wk_torrents_ask_count() >= 8 ? "Too many magnet links wait: answer those first" : "That magnet link has no info hash the torrent service can take";
         const PS5WKTorrentAsk* asked = ps5wk_torrents_ask_find(id);
-        char* name = g_strdup(asked ? asked->name : "the torrent");
-        spike_log("[dl] page: a magnet link into %s", dir);
-        notice(ps5wk_torrents_running() ? "Adding %s…" : "Starting the torrent service for %s…", name);
-        ps5wk_torrents_add_magnet(magnet, dir, torrentAdded, name);
+        if (!asked)
+            return "That magnet link was answered already";
+        spike_log("[dl] page: a torrent into %s", dir);
+        notice(ps5wk_torrents_running() ? "Adding %s…" : "Starting the torrent service for %s…", asked->name);
+        addAsked(asked, dir); /* the magnet link as the daemon takes it */
         ps5wk_torrents_ask_drop(id);
         ps5wk_browser_downloads_changed();
         updateManagerSnapshot();
@@ -5024,6 +5096,16 @@ static const char* manageTorrent(const char* action, GHashTable* params)
     return "act=pause|resume|recheck|stopseed|seed|remove|delete|extract|extract-install|install";
 }
 
+/* The answer to "Add this torrent?": its files into dir. */
+static void addAsked(const PS5WKTorrentAsk* a, const char* dir)
+{
+    spike_log("[dl] a torrent asked about: into %s", dir);
+    if (a->file)
+        ps5wk_torrents_add_file(a->file, dir, torrentFileAdded, GUINT_TO_POINTER(a->download));
+    else
+        ps5wk_torrents_add_magnet(a->magnet, dir, torrentAdded, g_strdup(a->name));
+}
+
 static int chooseForAsk(const PS5WKTorrentAsk* a, int id)
 {
     if (id >= CD_SAVE && id < CD_SAVE_LAST && dlChosen.folders[id - CD_SAVE]) {
@@ -5032,9 +5114,8 @@ static int chooseForAsk(const PS5WKTorrentAsk* a, int id)
             notice("That folder isn't one the browser can use");
             return BUI_CHOSEN_STAY;
         }
-        char* name = g_strdup(a->name);
-        notice(ps5wk_torrents_running() ? "Adding %s…" : "Starting the torrent service for %s…", name);
-        ps5wk_torrents_add_magnet(a->magnet, dir, torrentAdded, name);
+        notice(ps5wk_torrents_running() ? "Adding %s…" : "Starting the torrent service for %s…", a->name);
+        addAsked(a, dir);
         ps5wk_torrents_ask_drop(a->id);
         updateManagerSnapshot();
         ps5wk_browser_downloads_changed();
@@ -5397,10 +5478,26 @@ static void torrentsChanged(void)
     ps5wk_browser_downloads_changed();
 }
 
-gboolean ps5wk_downloads_magnet(const char* uri)
+gboolean ps5wk_downloads_magnet(const char* uri, gboolean gesture)
 {
     if (!ps5wk_torrents_is_magnet(uri))
         return FALSE;
+    /* Not pressed (a page's script, a redirect; also the address bar and a
+     * link from a phone): only while no other waits, one each 10 s, so a
+     * page can't pile up the dialogs and take every place. */
+    static gint64 lastUnasked;
+    gint64 now = g_get_monotonic_time();
+    if (!gesture && (ps5wk_torrents_ask_count() || (lastUnasked && now - lastUnasked < 10 * G_USEC_PER_SEC))) {
+        static gint64 lastSaid;
+        spike_log("[dl] a magnet link with no press, while another waits or within 10 s: ignored");
+        if (now - lastSaid > 10 * G_USEC_PER_SEC) {
+            lastSaid = now;
+            notice(ps5wk_torrents_ask_count() ? "Answer the magnet link that waits in Downloads first" : "Another magnet link came too soon: open it again");
+        }
+        return TRUE;
+    }
+    if (!gesture)
+        lastUnasked = now;
     if (!ps5wk_torrents_enabled()) {
         notice("Torrents are off (Settings, Downloads): the magnet link wasn't added");
         return TRUE;
@@ -5412,6 +5509,13 @@ gboolean ps5wk_downloads_magnet(const char* uri)
     }
     updateManagerSnapshot();
     ps5wk_browser_downloads_changed();
+    showAsk(id);
+    return TRUE;
+}
+
+/* "Add this torrent?" over the page (else a notice: it's in Downloads). */
+static void showAsk(unsigned id)
+{
     for (unsigned i = 0; i < ps5wk_torrents_ask_count(); i++) {
         if (ps5wk_torrents_ask_at(i)->id == id) {
             requestRoots();
@@ -5420,7 +5524,6 @@ gboolean ps5wk_downloads_magnet(const char* uri)
             break;
         }
     }
-    return TRUE;
 }
 
 /* ---------------------------------------------------------------- start */

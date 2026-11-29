@@ -187,9 +187,11 @@ that title with your homebrew tool. Your data in `/data/ps5webkit` stays.
   change settings and fetch downloads. They can already do as much through
   elfldr and FTP, which the jailbreak leaves open.
 
-  To limit the link server, put a PIN in `/data/ps5webkit/push-pin.txt`,
-  which the browser reads when it starts. Or turn the link server off in
-  Settings, which still opens on the PS5. The link server refuses to
+  To limit the link server, set a PIN in Settings (Phone and computer,
+  PIN for other devices), which applies at once and is kept in
+  `/data/ps5webkit/push-pin.txt` (a PIN put there by FTP is read when the
+  browser starts). Or turn the link server off in Settings, which still
+  opens on the PS5. The link server refuses to
   import cookies unless you set up a PIN or
   `/data/ps5webkit/push-cookie-key.txt`.
 

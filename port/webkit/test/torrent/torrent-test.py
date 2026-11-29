@@ -72,6 +72,15 @@ def make_torrent(folder, piece=256 * 1024):
     return bencode(meta), hashlib.sha1(bencode(info)).hexdigest()
 
 
+def make_hybrid(name, data):
+    """A one-file hybrid (v1 and v2) .torrent of data (16 KiB at most); (bytes, v1 hex, v2 hex)."""
+    assert len(data) <= 16384
+    info = {"file tree": {name: {"": {"length": len(data), "pieces root": hashlib.sha256(data).digest()}}},
+            "length": len(data), "meta version": 2, "name": name, "piece length": 16384, "pieces": hashlib.sha1(data).digest()}
+    b = bencode(info)
+    return bencode({"info": info, "piece layers": {}}), hashlib.sha1(b).hexdigest(), hashlib.sha256(b).hexdigest()
+
+
 def tree_hashes(folder):
     out = {}
     for d, _, names in os.walk(folder):
@@ -158,7 +167,7 @@ class Daemon:
 
     def log(self):
         try:
-            return open(os.path.join(self.dir, "torrent.log")).read()
+            return open(os.path.join(self.dir, "torrent.log"), errors="replace").read()
         except FileNotFoundError:
             return ""
 
@@ -229,7 +238,10 @@ def main():
         seeder_checks(seeder, ih)
         client(seeder, ih)
         lan(seeder, ih)
-        tight = Daemon("tight", idle=30, args=["--free-mb", "100"])
+        oddities(seeder)
+        hybrid(seeder)
+        # future_setting: a newer version's key in settings.json
+        tight = Daemon("tight", idle=30, args=["--free-mb", "100"], future_setting=1, upload_limit=777000)
         hardening(tight, tpath, ih)
     finally:
         for d in (leech, seeder, tight):
@@ -337,6 +349,13 @@ def downloading(seeder, leech, tpath, ih, want):
     check("paused: nothing more comes in", a["done"] == b["done"] and b["down_rate"] == 0, (a, b))
     status, j, _ = leech.get("/api/status")
     check("paused by hand counts as nothing to do", j["has_work"] is False and j["ends_in"] is not None, j)
+    # Checked while paused: it runs for the check, then is paused again with
+    # what it has (libtorrent leaves a paused torrent at 0% unchecked).
+    status, _, _ = leech.post(f"/api/torrent/{ih}/recheck")
+    done = wait_for("checked while paused", lambda: "checked: paused again" in leech.log(), 20)
+    c = leech.wait_state(ih, "paused", 5)
+    check("recheck while paused: checked, paused again, with what it had",
+          status == 200 and done and c is not None and b["done"] * 0.9 <= c["done"] > 0, (b, c))
     leech.post(f"/api/torrent/{ih}/resume")
     # Only the state: a peer it was just connected to isn't tried again for
     # a minute (libtorrent's min_reconnect_time), and the seeder is the only
@@ -366,6 +385,12 @@ def downloading(seeder, leech, tpath, ih, want):
     check("the files are the same as the seeder's", got == want, (sorted(got), sorted(want)))
     check("a notification: it finished, the browser not in front",
           notifications(leech) == ["set has finished downloading (13 MB)"], notifications(leech))
+    n = leech.log().count("checking its files again")
+    leech.post(f"/api/torrent/{ih}/recheck")
+    wait_for("the recheck", lambda: leech.log().count("checking its files again") > n, 5)
+    time.sleep(1)
+    check("rechecked after it finished: seeding, no second notification",
+          leech.wait_state(ih, "seeding", 20) is not None and len(notifications(leech)) == 1, notifications(leech))
     status, j, _ = leech.get(f"/api/torrent/{ih}")
     check("details: the files and their progress",
           status == 200 and sorted(f["path"] for f in j["files"]) == ["set/big.bin", "set/sub/small.txt"]
@@ -531,8 +556,28 @@ def lan(d, ih):
             h["X-PS5-PIN"] = pin
         return d.request(method, path, body, token=False, headers=h, host=host, addr=addr)
 
+    def raw_lan(data, shut=False, wait=3):
+        s = socket.create_connection((addr, d.port), timeout=wait)
+        s.sendall(data)
+        if shut:
+            s.shutdown(socket.SHUT_WR)
+        got = b""
+        try:
+            while True:
+                c = s.recv(65536)
+                if not c:
+                    break
+                got += c
+        except OSError:
+            pass
+        s.close()
+        return got
+
     status, _, hdrs = from_lan("GET", "/")
     check("lan: the page", status == 200 and hdrs.get("Content-Type", "").startswith("text/html"), (status, hdrs))
+    check("lan: not in another site's frame", hdrs.get("X-Frame-Options") == "DENY" and "frame-ancestors 'none'" in hdrs.get("Content-Security-Policy", ""), hdrs)
+    got = raw_lan(f"GET /api/status HTTP/1.1\r\nHost: {addr}:{d.port}\r\n\r\n".encode(), shut=True)
+    check("lan: a request sent with its FIN: answered", got.startswith(b"HTTP/1.1 200"), got[:60])
     status, j, _ = from_lan("GET", "/api/status")
     check("lan: /api/status says it listens, no PIN", status == 200 and j["lan"] == {"listening": True, "off": False, "pin": False} and "torrents" not in j, j)
     status, j, _ = from_lan("GET", "/api/torrents")
@@ -563,6 +608,62 @@ def lan(d, ih):
     status, j, _ = from_lan("POST", "/api/settings", {"upload_limit": 123456, "games": "pause"}, pin="4821")
     check("lan: speed and games settings", status == 200 and j["upload_limit"] == 123456 and j["games"] == "pause", (status, j))
     d.post("/api/settings", {"upload_limit": 0, "games": "slow"})
+
+    # Writes from the LAN: the download folder (the save_path setting) only.
+    folder = d.get("/api/settings")[1]["save_path"]
+    other = "cd" * 20
+    status, j, _ = from_lan("POST", "/api/add", {"magnet": "magnet:?xt=urn:btih:" + other, "save_path": os.path.join(WORK, "data")}, pin="4821")
+    check("lan: no save path outside the download folder", status == 403 and "download folder" in j["error"], (status, j))
+    status, j, _ = from_lan("POST", "/api/add", {"magnet": "magnet:?xt=urn:btih:" + other, "save_path": folder + "/../data"}, pin="4821")
+    check("lan: nor out of it with ..", status == 403, (status, j))
+    status, j, _ = from_lan("POST", "/api/add", {"magnet": "magnet:?xt=urn:btih:" + other, "save_path": os.path.join(folder, "phone"), "paused": True}, pin="4821")
+    check("lan: a folder in the download folder", status == 200 and j["id"] == other, (status, j))
+    d.post(f"/api/torrent/{other}/remove", {})
+
+    # A body is only read with the PIN: a big one without is refused from its header.
+    head = (f"POST /api/add HTTP/1.1\r\nHost: {addr}:{d.port}\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {16 * 1024 * 1024}\r\n\r\n").encode()
+    start = time.time()
+    got = raw_lan(head + b"[" * 512)
+    check("lan: a 16 MB body without the PIN: refused at once, unread",
+          got.startswith(b"HTTP/1.1 403") and b"PIN needed" in got and time.time() - start < 2, got[:80])
+    # Four connections from one address; the browser (loopback) has its own.
+    held = [socket.create_connection((addr, d.port)) for _ in range(6)]
+    time.sleep(0.5)
+    shut = 0
+    for s in held:
+        s.settimeout(0.3)
+        try:
+            shut += s.recv(1) == b""
+        except socket.timeout:
+            pass
+        except OSError:
+            shut += 1
+    check("lan: four connections from one address at most", shut == 2, shut)
+    check("loopback: answers meanwhile", d.get("/api/torrents")[0] == 200)
+    time.sleep(5)
+    late = 0
+    for s in held:
+        s.settimeout(2)
+        try:
+            late += s.recv(64).startswith(b"HTTP/1.1 408")
+        except OSError:
+            pass
+        s.close()
+    check("lan: 5 s for a request's header", late == 4, late)
+
+    # A PIN changed to a shorter one, with a stamp (mtime + size) that adds
+    # up to the old one's: the daemon reads the file again each time.
+    t = int(time.time()) - 100
+    os.utime(pin_file, (t, t))
+    time.sleep(2.2)
+    check("lan: the PIN before", from_lan("GET", "/api/torrents", pin="4821")[0] == 200)
+    open(pin_file, "w").write("48\n")
+    os.utime(pin_file, (t + 2, t + 2))
+    time.sleep(2.2)
+    check("lan: a shorter PIN, as soon as it's written", from_lan("GET", "/api/torrents", pin="48")[0] == 200)
+    open(pin_file, "w").write("4821\n")
+    time.sleep(2.2)
     for _ in range(5):
         from_lan("GET", "/api/torrents", pin="0000")
     status, j, _ = from_lan("GET", "/api/torrents", pin="4821")
@@ -576,9 +677,55 @@ def lan(d, ih):
         os.unlink(f)
 
 
+def oddities(d):
+    """Text that isn't UTF-8 (a magnet link's dn=%ff): the JSON is still valid."""
+    odd = "ef" * 20
+    status, j, _ = d.post("/api/add", {"magnet": f"magnet:?xt=urn:btih:{odd}&dn=%ff%feA%c3%a9", "paused": True})
+    check("a name that isn't UTF-8: valid JSON, U+FFFD for the bad bytes",
+          status == 200 and j is not None and j.get("name") == "\ufffd\ufffdA\u00e9", (status, j))
+    status, j, _ = d.get("/api/torrents")
+    check("... and the list parses", status == 200 and j is not None and odd in [t["id"] for t in j["torrents"]], status)
+    d.post(f"/api/torrent/{odd}/remove", {"delete_files": True})
+    check("removing a magnet link with no metadata and its files: no error in the log",
+          wait_for("the remove", lambda: d.row(odd) is None, 5) and "Undefined error" not in d.log())
+
+
+def hybrid(seeder):
+    """A v2-only magnet link (urn:btmh) whose torrent is hybrid: kept at a restart, one entry."""
+    data = os.urandom(12000)
+    src = os.path.join(WORK, "hybrid-src")
+    os.makedirs(src, exist_ok=True)
+    open(os.path.join(src, "h.bin"), "wb").write(data)
+    tor, v1, v2 = make_hybrid("h.bin", data)
+    status, j, _ = seeder.post("/api/add", {"torrent": base64.b64encode(tor).decode(), "save_path": src})
+    check("hybrid: the seeder has it", status == 200 and j["id"] == v1 and seeder.wait_state(v1, "seeding", 10), j)
+    d = Daemon("v2leech", idle=30).start()
+    try:
+        status, j, _ = d.post("/api/add", {"magnet": "magnet:?xt=urn:btmh:1220" + v2, "peers": [f"127.0.0.1:{seeder.peer_port}"]})
+        check("hybrid: a v2 magnet link's id is the v2 hash", status == 200 and j["id"] == v2, j)
+        r = d.wait_state(v2, "seeding", 30)
+        check("hybrid: downloaded", r is not None and r["progress"] == 1, d.row(v2))
+        d.stop()
+        d.start()
+        ids = [t["id"] for t in d.get("/api/torrents")[1]["torrents"]]
+        broken = [n for n in os.listdir(os.path.join(d.dir, "resume")) if n.endswith(".broken")]
+        check("hybrid: still there after a restart, as its v2 id", ids == [v2] and not broken, (ids, broken, d.log()[-400:]))
+        status, j, _ = d.post("/api/add", {"torrent": base64.b64encode(tor).decode()})
+        check("hybrid: its .torrent added again is the same one", status == 200 and j["existing"] is True and j["id"] == v2, j)
+        ids = [t["id"] for t in d.get("/api/torrents")[1]["torrents"]]
+        check("hybrid: one entry, one resume file", ids == [v2] and os.listdir(os.path.join(d.dir, "resume")) == [v2 + ".resume"],
+              (ids, os.listdir(os.path.join(d.dir, "resume"))))
+    finally:
+        d.stop(signal.SIGKILL)
+        seeder.post(f"/api/torrent/{v1}/remove", {})
+
+
 def hardening(d, tpath, ih):
     """Phase 4: no space (--free-mb), and a game in front (the debug-app file)."""
     d.start()
+    s = d.get("/api/settings")[1]
+    check("settings.json with a key this version doesn't know: only that one left out",
+          s["upload_limit"] == 777000 and s["dht"] is False and "future_setting" in d.log() and "left out" in d.log(), s)
     dl = os.path.join(WORK, "tight-dl")
     status, j, _ = d.post("/api/add", {"path": tpath, "save_path": dl})
     check("space: added", status == 200, j)

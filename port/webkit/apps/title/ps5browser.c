@@ -41,6 +41,7 @@
 #include "dlm.h"
 #include "popups.h"
 #include "qrcode.h"
+#include "torrents.h"
 #include "settings.h"
 #include "profile.h"
 #include "viewinvr.h"
@@ -1007,6 +1008,9 @@ static GMutex shownLock;
 static char* shownURI; /* the committed page, for /status (any thread) */
 static char* settingsReturnURI; /* the page R3 left for Settings (shownLock) */
 static char* pushPIN;
+static void ps5wk_push_reload_pin(void);
+static gboolean pinLocked(const char* from);
+static void pinWrong(const char* from);
 static gboolean pushLocalOnly; /* push-off: 127.0.0.1 only */
 static WebKitCookieManager* cookieManager;
 
@@ -1350,7 +1354,23 @@ static gboolean lanAddress(char* out, size_t size)
     return FALSE;
 }
 
-/* What a phone needs to reach this server, with its QR code (see GET /link.json). */
+/* ,"<urlKey>":"<url>","<qrKey>":[its QR code's rows, "0"/"1" strings] */
+static void appendQR(GString* out, const char* urlKey, const char* qrKey, const char* url)
+{
+    uint8_t modules[QR_MAX_SIZE * QR_MAX_SIZE];
+    int size = qr_encode(url, strlen(url), modules);
+    g_string_append_printf(out, ",\"%s\":\"%s\",\"%s\":[", urlKey, url, qrKey);
+    for (int y = 0; y < size; y++) {
+        g_string_append(out, y ? ",\"" : "\"");
+        for (int x = 0; x < size; x++)
+            g_string_append_c(out, modules[y * size + x] ? '1' : '0');
+        g_string_append_c(out, '"');
+    }
+    g_string_append_c(out, ']');
+}
+
+/* What a phone needs to reach this server, with its QR code (see GET
+ * /link.json); the torrent service's page too, while it's there. */
 static char* linkJSON(void)
 {
     GString* out = g_string_new(NULL);
@@ -1359,16 +1379,12 @@ static char* linkJSON(void)
     if (!pushLocalOnly && lanAddress(ip, sizeof ip)) {
         char url[64];
         snprintf(url, sizeof url, "http://%s:%d/", ip, PS5WK_PUSH_PORT);
-        uint8_t modules[QR_MAX_SIZE * QR_MAX_SIZE];
-        int size = qr_encode(url, strlen(url), modules);
-        g_string_append_printf(out, ",\"url\":\"%s\",\"qr\":[", url);
-        for (int y = 0; y < size; y++) {
-            g_string_append(out, y ? ",\"" : "\"");
-            for (int x = 0; x < size; x++)
-                g_string_append_c(out, modules[y * size + x] ? '1' : '0');
-            g_string_append_c(out, '"');
+        appendQR(out, "url", "qr", url);
+        int torrentPort = ps5wk_torrents_lan_port();
+        if (torrentPort > 0) {
+            snprintf(url, sizeof url, "http://%s:%d/", ip, torrentPort);
+            appendQR(out, "torrentUrl", "torrentQr", url);
         }
-        g_string_append_c(out, ']');
     }
     g_string_append_c(out, '}');
     return g_string_free(out, FALSE);
@@ -2175,7 +2191,8 @@ static void settingsServe(PushOut* client, const char* from, gboolean trusted, g
         char* message = NULL;
         int changed = 0;
         gboolean ok = ps5wk_settings_update(body, json, &message, &changed);
-        spike_log("settings from %s: %s (%.300s)", from, message, body);
+        spike_log("settings from %s: %s (%.300s)", from, message, strstr(body, "link_pin") ? "the PIN setting" : body);
+        ps5wk_push_reload_pin(); /* applies at once */
         ps5wk_adblock_setting_changed(); /* applies at once (no restart) */
         applyPerfOverlaySetting();
         g_idle_add(applyWebContentSettingsOnMain, NULL); /* WebGL at once; the JIT with the next WebProcess */
@@ -2791,7 +2808,14 @@ static gboolean pushRoute(PushOut* client, const char* from, gboolean trusted, c
         pin = formValue(body, "pin");
     if (!pin && *pinHeader)
         pin = g_strdup(pinHeader);
-    gboolean pinOK = !pushPIN || (pin && !strcmp(pin, pushPIN));
+    const char* pinNow = pushPIN;
+    gboolean pinOK = !pinNow || (pin && !strcmp(pin, pinNow));
+    if (!trusted && pinNow && pin && *pin) {
+        if (pinLocked(from))
+            pinOK = FALSE; /* even the right one, for now */
+        else if (!pinOK)
+            pinWrong(from);
+    }
     gboolean html = strstr(accept, "text/html") != NULL;
     gboolean json = strstr(accept, "application/json") || (query && strstr(query, "format=json"));
 
@@ -3044,6 +3068,78 @@ static void* pushThread(void* unused)
             close(client);
     }
     return NULL;
+}
+
+/* push-pin.txt again (Settings changed it): the PIN from now on. The old
+ * string isn't freed: another thread may be comparing with it. */
+static void ps5wk_push_reload_pin(void)
+{
+    gchar* pin = NULL;
+    if (g_file_get_contents("/data/ps5webkit/push-pin.txt", &pin, NULL, NULL))
+        g_strstrip(pin);
+    if (pin && !*pin)
+        g_clear_pointer(&pin, g_free);
+    if (!g_strcmp0(pin, pushPIN)) {
+        g_free(pin);
+        return;
+    }
+    pushPIN = pin;
+    spike_log("push: %s", pin ? "a new PIN" : "no PIN now");
+}
+
+/* Wrong PINs (the daemon's LAN page has the same): ten from an address in
+ * a minute and it waits a minute; twenty from all of them and every PIN
+ * is refused for five. The link server's thread only. */
+static struct {
+    char from[INET_ADDRSTRLEN + 8];
+    int wrong;
+    gint64 since, until;
+} pinTries[32];
+static int pinWrongAll;
+static gint64 pinAllSince, pinAllUntil;
+
+static gboolean pinLocked(const char* from)
+{
+    gint64 now = g_get_monotonic_time();
+    if (now < pinAllUntil)
+        return TRUE;
+    for (unsigned i = 0; i < G_N_ELEMENTS(pinTries); i++)
+        if (!strcmp(pinTries[i].from, from))
+            return now < pinTries[i].until;
+    return FALSE;
+}
+
+static void pinWrong(const char* from)
+{
+    gint64 now = g_get_monotonic_time(), minute = 60 * G_USEC_PER_SEC;
+    unsigned slot = 0;
+    for (unsigned i = 0; i < G_N_ELEMENTS(pinTries); i++) {
+        if (!strcmp(pinTries[i].from, from)) {
+            slot = i;
+            break;
+        }
+        if (pinTries[i].since < pinTries[slot].since)
+            slot = i; /* else the oldest */
+    }
+    if (strcmp(pinTries[slot].from, from) || now - pinTries[slot].since > minute) {
+        g_strlcpy(pinTries[slot].from, from, sizeof pinTries[slot].from);
+        pinTries[slot].wrong = 0;
+        pinTries[slot].since = now;
+    }
+    if (++pinTries[slot].wrong >= 10) {
+        pinTries[slot].wrong = 0;
+        pinTries[slot].until = now + minute;
+        spike_log("push: ten wrong PINs from %s: refused for a minute", from);
+    }
+    if (now - pinAllSince > minute) {
+        pinAllSince = now;
+        pinWrongAll = 0;
+    }
+    if (++pinWrongAll >= 20) {
+        pinWrongAll = 0;
+        pinAllUntil = now + 5 * minute;
+        spike_log("push: twenty wrong PINs in a minute: every PIN refused for five minutes");
+    }
 }
 
 static void pushStart(void)

@@ -25,8 +25,10 @@ namespace {
 
 const size_t kMaxHeader = 16 * 1024;
 const size_t kMaxBody = 16 * 1024 * 1024;
-const size_t kMaxClients = 32;
-const time_t kTimeout = 15;
+const size_t kMaxLoopback = 32;
+const size_t kMaxLan = 16, kMaxLanPerAddress = 4;
+const size_t kMaxLanBodies = 32 * 1024 * 1024; /* the LAN's admitted bodies together */
+const time_t kTimeout = 15, kLanHeaderTimeout = 5, kBodyTimeout = 120;
 
 std::string lower(std::string s)
 {
@@ -174,7 +176,15 @@ void HttpServer::accept()
         int fd = ::accept(m_fd, (sockaddr*)&sa, &len);
         if (fd < 0)
             return;
-        if (m_clients.size() >= kMaxClients) {
+        bool loopback = (ntohl(sa.sin_addr.s_addr) >> 24) == 127;
+        char ip[INET_ADDRSTRLEN] = "";
+        inet_ntop(AF_INET, &sa.sin_addr, ip, sizeof ip);
+        size_t same = 0, kind = 0;
+        for (auto& c : m_clients) {
+            kind += c.loopback == loopback;
+            same += !loopback && c.peer == ip;
+        }
+        if (kind >= (loopback ? kMaxLoopback : kMaxLan) || same >= kMaxLanPerAddress) {
             ::close(fd);
             continue;
         }
@@ -187,10 +197,8 @@ void HttpServer::accept()
         Client c;
         c.fd = fd;
         c.started = time(nullptr);
-        char ip[INET_ADDRSTRLEN] = "";
-        inet_ntop(AF_INET, &sa.sin_addr, ip, sizeof ip);
         c.peer = ip;
-        c.loopback = (ntohl(sa.sin_addr.s_addr) >> 24) == 127;
+        c.loopback = loopback;
         m_clients.push_back(std::move(c));
     }
 }
@@ -200,20 +208,24 @@ void HttpServer::reply(Client& c, const Response& r)
     std::string head = "HTTP/1.1 " + std::to_string(r.status) + " " + statusText(r.status) + "\r\n";
     head += "Content-Type: " + r.type + "\r\n";
     head += "Content-Length: " + std::to_string(r.body.size()) + "\r\n";
-    head += "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
+    head += "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
+            "Content-Security-Policy: frame-ancestors 'none'\r\nConnection: close\r\n\r\n";
     c.out = head + r.body;
     c.sent = 0;
     c.replying = true;
     c.in.clear();
+    c.in.shrink_to_fit();
 }
 
-bool HttpServer::read(Client& c, const Handler& handler)
+bool HttpServer::read(Client& c, const Handler& handler, const Gate& gate)
 {
     char buf[16384];
     for (;;) {
         ssize_t n = recv(c.fd, buf, sizeof buf, 0);
-        if (n == 0)
-            return false;
+        if (n == 0) {
+            c.eof = true; /* it may have sent the request and its FIN together */
+            break;
+        }
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK)
                 break;
@@ -222,15 +234,17 @@ bool HttpServer::read(Client& c, const Handler& handler)
             return false;
         }
         c.in.append(buf, size_t(n));
-        if (c.in.size() > kMaxHeader + kMaxBody + 4)
+        /* Before the gate, no more than a header's worth from the LAN. */
+        if (c.in.size() > kMaxHeader + 4 + (c.loopback || c.admitted ? kMaxBody : 0))
             break;
     }
     size_t headEnd = c.in.find("\r\n\r\n");
     if (headEnd == std::string::npos) {
         if (c.in.size() > kMaxHeader) {
             reply(c, { 431, "{\"error\":\"the request's header is too big\"}" });
+            return true;
         }
-        return true;
+        return !c.eof;
     }
     if (headEnd > kMaxHeader) {
         reply(c, { 431, "{\"error\":\"the request's header is too big\"}" });
@@ -276,8 +290,31 @@ bool HttpServer::read(Client& c, const Handler& handler)
         reply(c, { 411, "{\"error\":\"send the body with a Content-Length\"}" });
         return true;
     }
+    if (!c.loopback && !c.admitted) {
+        Response refusal;
+        try {
+            if (gate && !gate(req, refusal)) {
+                reply(c, refusal);
+                return true;
+            }
+        } catch (const std::exception&) {
+            reply(c, { 500, "{\"error\":\"internal error\"}" });
+            return true;
+        }
+        size_t held = 0;
+        for (auto& o : m_clients)
+            held += o.loopback ? 0 : o.body;
+        if (held + length > kMaxLanBodies) {
+            reply(c, { 503, "{\"error\":\"busy with other uploads: try again in a minute\"}" });
+            return true;
+        }
+        c.admitted = true;
+        c.body = length;
+        if (c.in.size() < headEnd + 4 + length)
+            return read(c, handler, gate); /* what waits in the socket */
+    }
     if (c.in.size() < headEnd + 4 + length)
-        return true; /* the rest of the body is still coming */
+        return !c.eof; /* the rest of the body is still coming */
     req.body = c.in.substr(headEnd + 4, length);
     Response r;
     try {
@@ -305,7 +342,7 @@ bool HttpServer::write(Client& c)
     return false; /* all sent: close */
 }
 
-void HttpServer::poll(int timeoutMs, const Handler& handler)
+void HttpServer::poll(int timeoutMs, const Handler& handler, const Gate& gate)
 {
     std::vector<pollfd> fds;
     if (m_fd >= 0)
@@ -326,17 +363,23 @@ void HttpServer::poll(int timeoutMs, const Handler& handler)
         Client& c = m_clients[i];
         short ev = fds[base + i].revents;
         bool alive = true;
-        if (ev & (POLLERR | POLLNVAL)) {
-            alive = false;
-        } else if (c.replying) {
-            if (ev & (POLLOUT | POLLHUP))
-                alive = write(c);
-        } else if (ev & (POLLIN | POLLHUP)) {
-            alive = read(c, handler);
-            if (alive && c.replying)
-                alive = write(c);
+        try {
+            if (ev & (POLLERR | POLLNVAL)) {
+                alive = false;
+            } else if (c.replying) {
+                if (ev & (POLLOUT | POLLHUP))
+                    alive = write(c);
+            } else if (ev & (POLLIN | POLLHUP)) {
+                alive = read(c, handler, gate);
+                if (alive && c.replying)
+                    alive = write(c);
+            }
+        } catch (const std::exception&) {
+            alive = false; /* out of memory, most likely: this one goes */
         }
-        if (alive && now - c.started > kTimeout) {
+        time_t limit = c.replying || c.admitted ? (c.admitted ? kBodyTimeout : kTimeout)
+                                                : (c.loopback ? kTimeout : kLanHeaderTimeout);
+        if (alive && now - c.started > limit) {
             if (!c.replying) {
                 reply(c, { 408, "{\"error\":\"the request took too long\"}" });
                 write(c);

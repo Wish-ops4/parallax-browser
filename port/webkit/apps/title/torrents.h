@@ -34,12 +34,21 @@ typedef struct {
     gint64 added, completed; /* Unix seconds (0: not yet) */
 } PS5WKTorrent;
 
-/* A magnet link a page opened, waiting for "Add torrent?" (downloads.c's dialog). */
+/* A magnet link a page opened, or a .torrent a page gave, waiting for
+ * "Add this torrent?" (downloads.c's dialog). */
 typedef struct {
     unsigned id;
-    char* magnet;
-    char* name; /* its dn=, else the info hash */
-    char* hash; /* the info hash as the link has it (40 hex, or 32 base32) */
+    char* magnet; /* NULL for a .torrent */
+    char* name;   /* its dn= or the torrent's name, else the info hash */
+    char* hash;   /* the info hash: the link's (40 hex, 32 base32, a btmh); a .torrent's v1 (or v2) in hex */
+    /* a .torrent: */
+    char* file;        /* its path */
+    char* folder;      /* where its files go unless another is chosen */
+    unsigned download; /* the download it came as (downloads.c), 0 none */
+    gint64 size;       /* its files together, -1 not known */
+    int count;         /* how many */
+    char* sample;      /* the first few, ", " between */
+    char* top;         /* what it makes in the folder: the file, or the folder of them ("" not known) */
 } PS5WKTorrentAsk;
 
 /* Main loop, at start (after downloads.c's init): changed runs on the main
@@ -76,6 +85,9 @@ gboolean ps5wk_torrents_is_magnet(const char* uri);
 
 /* The daemon answers now. */
 gboolean ps5wk_torrents_running(void);
+/* The port of the service's page for other devices while it runs and
+ * listens on the LAN (no push-off at its start), else 0. Any thread. */
+int ps5wk_torrents_lan_port(void);
 /* It is being started (the first add waits for it). */
 gboolean ps5wk_torrents_starting(void);
 
@@ -92,6 +104,10 @@ gboolean ps5wk_torrent_complete(const PS5WKTorrent* t);
  * id, 0 when it isn't a magnet link the daemon could take (or too many
  * wait); the same link twice gives the same one. */
 unsigned ps5wk_torrents_ask(const char* magnet);
+/* A .torrent (16 MiB at most) to ask about: its id, 0 if it can't be read
+ * as one or eight wait already (*full). The same torrent asked about
+ * already: that one's id. */
+unsigned ps5wk_torrents_ask_file(const char* path, const char* folder, unsigned download, gboolean* full);
 unsigned ps5wk_torrents_ask_count(void);
 const PS5WKTorrentAsk* ps5wk_torrents_ask_at(unsigned index);
 const PS5WKTorrentAsk* ps5wk_torrents_ask_find(unsigned id);

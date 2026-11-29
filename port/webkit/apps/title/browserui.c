@@ -2871,7 +2871,7 @@ static gboolean onDecidePolicy(WebKitWebView* view, WebKitPolicyDecision* decisi
         }
         /* A magnet link: "Add this torrent?" over Downloads (downloads.c,
          * torrents.c), never a load. A tab opened only for it goes. */
-        if (uri && ps5wk_downloads_magnet(uri)) {
+        if (uri && ps5wk_downloads_magnet(uri, webkit_navigation_action_is_user_gesture(action))) {
             webkit_policy_decision_ignore(decision);
             if (tabs->len > 1 && viewIsEmpty(view) && tabForView(view))
                 g_idle_add(closeEmptyDownloadTab, view);

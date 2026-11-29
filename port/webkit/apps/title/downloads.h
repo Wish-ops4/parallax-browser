@@ -33,7 +33,7 @@ gboolean ps5wk_downloads_response_policy(WebKitWebView* view, WebKitResponsePoli
 
 /* A magnet: address a page opened (browserui.c's decide-policy): TRUE when
  * it was one. "Add this torrent?" opens over Downloads (torrents.c). */
-gboolean ps5wk_downloads_magnet(const char* uri);
+gboolean ps5wk_downloads_magnet(const char* uri, gboolean gesture);
 
 /* The menu's Downloads list: magnet links waiting for "Add this torrent?",
  * then the downloads and the torrents together (newest first), then the

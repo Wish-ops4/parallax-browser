@@ -110,10 +110,45 @@ public:
         return true;
     }
 
+    /* The length of the UTF-8 sequence at s[i], or 0 if it isn't valid
+     * (overlong, a surrogate, past U+10FFFF, cut short). */
+    static size_t utf8Length(const std::string& s, size_t i)
+    {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80)
+            return 1;
+        size_t n = c >= 0xC2 && c <= 0xDF ? 2 : c >= 0xE0 && c <= 0xEF ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+        if (!n || i + n > s.size())
+            return 0;
+        unsigned char c1 = (unsigned char)s[i + 1];
+        unsigned char lo = c == 0xE0 ? 0xA0 : c == 0xF0 ? 0x90 : 0x80;
+        unsigned char hi = c == 0xED ? 0x9F : c == 0xF4 ? 0x8F : 0xBF;
+        if (c1 < lo || c1 > hi)
+            return 0;
+        for (size_t k = 2; k < n; k++) {
+            if (((unsigned char)s[i + k] & 0xC0) != 0x80)
+                return 0;
+        }
+        return n;
+    }
+
+    /* As a JSON string: always valid UTF-8 (a byte that isn't is U+FFFD:
+     * a magnet link's dn=%ff, a tracker's message). */
     static void quote(std::string& out, const std::string& s)
     {
         out += '"';
-        for (unsigned char c : s) {
+        for (size_t i = 0; i < s.size(); i++) {
+            unsigned char c = (unsigned char)s[i];
+            if (c >= 0x80) {
+                size_t n = utf8Length(s, i);
+                if (!n) {
+                    out += "\xEF\xBF\xBD";
+                } else {
+                    out.append(s, i, n);
+                    i += n - 1;
+                }
+                continue;
+            }
             switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;

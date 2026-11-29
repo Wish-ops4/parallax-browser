@@ -131,8 +131,12 @@ default it asks for no password.
   `push: loading <url>` and `load committed: <url>`.
 - If the title is suspended (rest mode), it can't answer. ps5open then times
   out and tries the launcher, which reports that the title is running.
-- **Knobs:** `/data/ps5webkit/push-pin.txt` (a PIN, e.g. `4821`) makes every
+- **Knobs:** `/data/ps5webkit/push-pin.txt` (a PIN, e.g. `4821`; Settings,
+  Phone and computer, "PIN for other devices" writes it and the server takes
+  it at once) makes every
   request carry `pin=4821` (a query or form field, or an `X-PS5-PIN` header).
+  Ten wrong PINs from an address in a minute and it waits a minute; twenty
+  from all of them and every PIN is refused for five minutes.
   The page then shows a PIN box, and `http://<ps5>:9040/?pin=4821` gives a
   bookmarklet with the PIN built in. `/data/ps5webkit/push-off` (a file):
   no server, so nothing reaches it, but Settings still opens on the PS5
@@ -1731,10 +1735,16 @@ closed and ends itself once nothing is left to do.
   127.0.0.1:9041 (to 9049; the port is in `/data/ps5webkit/torrent/port`)
   behind a token in `torrent/token`.
 - **Adding:** a `.torrent` a page sends (its type, or a path ending in
-  `.torrent`) is saved as a download, then handed to the daemon, its files
-  into the download's folder. A `magnet:` link (a page's, typed in the
-  address bar, or sent from a phone) opens "Add this torrent?". `/dlm`
-  takes a magnet link or a `.torrent`'s address.
+  `.torrent`) is saved as a download, then "Add this torrent?" opens with
+  its size, file count and first files (read in the browser), its files
+  into the download's folder unless another is chosen. A `magnet:` link
+  (a page's, typed in the address bar, or sent from a phone) opens the
+  same dialog; one a page opens without a press only while no other
+  waits, once in 10 s, and only one the daemon can take (`magnet:?`, a
+  40-hex or 32-base32 btih, or a SHA-256 btmh). A folder that has a file
+  or folder of the torrent's name already says so and asks for a second
+  press: libtorrent carries on from the same files and writes over
+  others. `/dlm` takes a magnet link or a `.torrent`'s address.
 - **The list:** torrent rows in Downloads (Options, then R1) and on `/dlm`:
   X pauses or resumes (on a finished one, its dialog: unpack and install,
   install, stop seeding or seed again, show in Files...), Square cancels
@@ -1752,13 +1762,21 @@ closed and ends itself once nothing is left to do.
 - **From a phone or computer:** the daemon's own page,
   `http://<PS5>:9041/`, for while the browser is closed: the torrents,
   adding magnet links and `.torrent` files, speeds and seeding. It follows
-  the link server's files: it needs the PIN in `push-pin.txt` (without
-  one it refuses, as `/dlm` does), and `push-off` keeps it on loopback.
-  Five wrong PINs from an address and it waits a minute. The browser's
-  own pages can't reach it (*Connections to the console itself*).
-- **Tests:** `test/torrent/torrent-test.sh` (two daemons on the Mac, 120
-  checks: downloading, seeding limits, the ending, magnet links, the C
-  client, the LAN rules, space, games and notifications); `test/torrent/serve-e2e.py`
+  the link server's files: it needs the PIN (Settings, "PIN for other
+  devices"; without one it refuses, as `/dlm` does), and `push-off` keeps
+  it on loopback. Settings, Downloads, "From a phone or computer" shows its
+  address as a QR code on the PS5 while it runs. From the LAN it saves only
+  into the download folder and folders in it. Five wrong PINs from an
+  address and it waits a minute, ten in a minute from the LAN and every
+  PIN waits five; the page stops asking with a PIN that was wrong. A LAN
+  request's body is only read once its header has the PIN, the LAN has 16
+  connections of its own (4 from an address) and 5 s for a header, so it
+  can't crowd out the browser. The browser's own pages can't reach it
+  (*Connections to the console itself*).
+- **Tests:** `test/torrent/torrent-test.sh` (two daemons on the Mac, 143
+  checks: downloading, seeding limits, the ending, magnet links (a v2 one
+  whose torrent is hybrid too), the C client, the LAN rules and limits,
+  space, games and notifications); `test/torrent/serve-e2e.py`
   serves a page with a `.torrent` and a magnet link for the console.
 
 ## Connections to the console itself (patch 0107, 2026-11-10)

@@ -22,6 +22,9 @@
  *     wherever it moves pages between the browser and payloads.
  *   home-url.txt: the page the browser opens when it starts, in the PS5
  *     user's own folder (profile.c), as KIND_FILE settings are.
+ *   push-pin.txt (KIND_DATA: a file in /data/ps5webkit for every user): the
+ *     PIN other devices give, the link server's and the torrent service's
+ *     LAN page's; both take a new one at once.
  * Each setting says what applies it: a page restart (a new WebProcess), a
  * browser restart (the title) or nothing. The values in use are remembered
  * (ps5wk_settings_applied), so the page can say what waits for a restart.
@@ -39,8 +42,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-typedef enum { KIND_ENV, KIND_FLAG, KIND_FLAG_ON, KIND_FILE } SettingKind;
-typedef enum { TYPE_CHOICE, TYPE_BOOL, TYPE_NUMBER, TYPE_TEXT } SettingType;
+typedef enum { KIND_ENV, KIND_FLAG, KIND_FLAG_ON, KIND_FILE, KIND_DATA } SettingKind;
+typedef enum { TYPE_CHOICE, TYPE_BOOL, TYPE_NUMBER, TYPE_TEXT, TYPE_PIN } SettingType;
 
 typedef struct {
     const char* id;
@@ -99,6 +102,9 @@ static const Setting settings[] = {
         "Off plays every page at volume 0.", NULL, 0, 0 },
     { "link_server", "link", KIND_FLAG, TYPE_BOOL, "push-off", "1", PS5WK_SETTINGS_BROWSER, "Link server on the network",
         "Lets a phone or Mac send links here and open this page (port 9040). Off: only the PS5 itself can open Settings (from the browser menu).",
+        NULL, 0, 0 },
+    { "link_pin", "link", KIND_DATA, TYPE_PIN, "push-pin.txt", "", 0, "PIN for other devices",
+        "A phone or computer gives it to use this page, the download manager and the torrent page. 4 to 32 letters or digits; longer is safer, and wrong ones are refused for a while after ten. Empty: no PIN, so anyone on your network can change these settings, and the download manager and torrent page work only on the PS5.",
         NULL, 0, 0 },
     { "adblock", "ads", KIND_FLAG, TYPE_BOOL, "adblock-off", "1", 0, "Ad blocking",
         "Blocks ads and trackers on every site, except the sites where you allow ads. Uses uBlock Origin Lite's network rules, cosmetic filters and scriptlets. Applies at once.",
@@ -229,7 +235,7 @@ static char* currentValue(const Setting* s, const char* env)
         g_free(path);
         return g_strdup(present == (s->kind == KIND_FLAG_ON) ? "1" : "0");
     }
-    if (s->kind == KIND_FILE) {
+    if (s->kind == KIND_FILE || s->kind == KIND_DATA) {
         char* path = pathOf(s);
         gchar* contents = NULL;
         if (!g_file_get_contents(path, &contents, NULL, NULL))
@@ -390,7 +396,7 @@ static const char* scopeName(int scope)
 
 char* ps5wk_settings_json(const char* extra)
 {
-    static const char* typeNames[] = { "choice", "bool", "number", "text" };
+    static const char* typeNames[] = { "choice", "bool", "number", "text", "pin" };
     GString* out = g_string_new("{\"ok\":true,");
     if (extra)
         g_string_append(out, extra);
@@ -650,6 +656,16 @@ static char* checkValue(const Setting* s, const char* input, const char** error)
         }
         g_free(value);
         return g_strdup_printf("%ld", number);
+    }
+    case TYPE_PIN: {
+        size_t n = strlen(value);
+        gboolean ok = !n || (n >= 4 && n <= 32);
+        for (size_t i = 0; ok && i < n; i++)
+            ok = g_ascii_isalnum(value[i]);
+        if (ok)
+            return value;
+        *error = "4 to 32 letters or digits (empty: no PIN)";
+        break;
     }
     case TYPE_TEXT: {
         if (!*value)
@@ -920,7 +936,8 @@ const char ps5wk_settings_page[] =
     "button.more{order:1;margin-left:auto;min-height:1.8rem;padding:0 .7rem;border-width:1px;border-radius:1rem;font-size:.85rem;color:var(--accent)}\n"
     "button:focus,input:focus{outline:5px solid var(--focus);outline-offset:3px}\n"
     "input{flex:1;min-width:10rem;min-height:2.5rem;padding:.4rem .8rem;border:2px solid var(--line);border-radius:.6rem;background:var(--bg);caret-color:var(--accent)}\n"
-    "#phone svg{flex:none;width:11rem;height:11rem;border-radius:.6rem}\n"
+    "#phone svg,#tLanRow svg{flex:none;width:11rem;height:11rem;border-radius:.6rem}\n"
+    "#tLanRow code{display:block;margin-top:.3rem;font-size:1.15rem;font-weight:600;color:var(--fg)}\n"
     "#phone code{display:block;margin-top:.3rem;font-size:1.15rem;font-weight:600;color:var(--fg)}\n"
     ".note{color:var(--muted);font-size:.94rem;max-width:42rem}\n"
     "code{word-break:break-all}\n"
@@ -1005,7 +1022,7 @@ const char ps5wk_settings_page[] =
     "<div class=\"row\"><div class=\"txt\"><div class=\"name\">UPnP and NAT-PMP</div><p class=\"help\">Asks the router to let people connect to the PS5, which makes most torrents faster. Only the peer port is opened, never the browser’s.</p></div><div class=\"seg\" id=\"tUpnp\"></div></div>\n"
     "<div class=\"row\"><div class=\"txt\"><div class=\"name\">Encryption</div><p class=\"help\">Preferred encrypts connections when the other side can. Required talks only to those that do, which some internet providers need to leave torrents alone, but finds fewer people.</p></div><div class=\"seg\" id=\"tEnc\"></div></div>\n"
     "<div class=\"row\"><div class=\"txt\"><div class=\"name\">Peer port</div><p class=\"help\" id=\"tPortHelp\"></p></div><div class=\"seg wide\"><input id=\"tPort\" inputmode=\"numeric\" aria-label=\"Peer port\" placeholder=\"Picked at random\"><button id=\"tPortSave\" class=\"primary\">Save</button><button id=\"tPortAuto\">Back to a random one</button></div></div>\n"
-    "<div class=\"row\" id=\"tLanRow\" hidden><div class=\"txt\"><div class=\"name\">From a phone or computer</div><p class=\"help\" id=\"tLan\"></p></div></div>\n"
+    "<div class=\"row\" id=\"tLanRow\" hidden><span id=\"tQr\"></span><div class=\"txt\"><div class=\"name\">From a phone or computer</div><p class=\"help\" id=\"tLan\"></p><code id=\"tUrl\" hidden></code></div></div>\n"
     "</div></div>\n"
     "</section>\n"
     "<section id=\"t-advanced\" aria-labelledby=\"n-advanced\" hidden>\n"
@@ -1094,20 +1111,21 @@ const char ps5wk_settings_page[] =
     "  if(s.overridden)n.appendChild(el('span','badge',s.overriddenBy=='compositing'?'Off while GPU compositing is off':'Off while Safer browsing is on'));\n"
     "  if(s.pending)n.appendChild(el('span','badge wait','Changed: '+applies(s).toLowerCase()));\n"
     "  else if(s.restart!='none')p.appendChild(el('span',null,s.restart=='page'?' Needs a page restart.':' Needs a browser restart.'));\n"
-    "  if(s.type!='text'&&s.value!=s['default'])n.appendChild(el('span','badge','Default: '+(options(s).filter(function(c){return c.value==s['default']})[0]||{label:s['default']}).label));\n"
-    "  var seg=el('div',s.type=='text'||options(s).length>4?'seg wide':'seg');\n"
+    "  if(s.type!='text'&&s.type!='pin'&&s.value!=s['default'])n.appendChild(el('span','badge','Default: '+(options(s).filter(function(c){return c.value==s['default']})[0]||{label:s['default']}).label));\n"
+    "  var seg=el('div',s.type=='text'||s.type=='pin'||options(s).length>4?'seg wide':'seg');\n"
     "  t.appendChild(n);t.appendChild(p);\n"
     "  if(h[1]){var rest=el('p','help',h[1]),m=el('button','more');m.id='m-'+s.id;seg.appendChild(m);t.appendChild(rest);more(m,rest,s.id,s.label)}\n"
     "  r.appendChild(t);r.appendChild(seg);\n"
-    "  if(s.type=='text'){\n"
-    "    var input=el('input');input.id='in-'+s.id;input.value=s.value;input.placeholder='Built-in start page';\n"
-    "    input.setAttribute('aria-label',s.label);input.setAttribute('autocapitalize','off');input.setAttribute('spellcheck','false');input.setAttribute('inputmode','url');\n"
+    "  if(s.type=='text'||s.type=='pin'){var isPin=s.type=='pin';\n"
+    "    var input=el('input');input.id='in-'+s.id;input.value=s.value;input.placeholder=isPin?'No PIN':'Built-in start page';\n"
+    "    input.setAttribute('aria-label',s.label);input.setAttribute('autocapitalize','off');input.setAttribute('spellcheck','false');input.setAttribute('inputmode',isPin?'numeric':'url');\n"
+    "    if(isPin){input.setAttribute('autocomplete','off');input.maxLength=32}\n"
     "    var save=el('button','primary','Save');save.id='b-'+s.id+'-save';\n"
     "    save.onclick=function(){set(s,input.value,save.id)};\n"
     "    input.onkeydown=function(e){if(e.key=='Enter')set(s,input.value,save.id)};\n"
     "    seg.appendChild(input);seg.appendChild(save);\n"
-    "    if(s.value){var reset=el('button',null,'Use the start page');reset.id='b-'+s.id+'-reset';\n"
-    "      reset.onclick=function(){set(s,'',save.id)};seg.appendChild(reset)}\n"
+    "    if(s.value){var reset=el('button',null,isPin?'No PIN':'Use the start page');reset.id='b-'+s.id+'-reset';\n"
+    "      reset.onclick=isPin&&!onPS5?function(){arm(reset,'Press again: anyone on your network can then change Settings',function(){set(s,'',save.id)})}:function(){set(s,'',save.id)};seg.appendChild(reset)}\n"
     "  }else options(s).forEach(function(o){\n"
     "    var b=el('button',null,o.label);b.id='b-'+s.id+'-'+o.value;b.setAttribute('aria-pressed',String(o.value==s.value));\n"
     "    b.onclick=function(){\n"
@@ -1146,6 +1164,8 @@ const char ps5wk_settings_page[] =
     "function set(s,value,focus){\n"
     "  var body={};body[s.id]=value;say('Saving…');\n"
     "  api('POST','/settings',body).then(function(j){\n"
+    "    /* a new PIN: this page's requests carry it from now on */\n"
+    "    if(s.type=='pin'&&j.ok!==false&&j.settings){pin=String(value).trim();try{sessionStorage.setItem('ps5pin',pin)}catch(e){}}\n"
     "    if(j.settings){S=j;render(focus)}\n"
     "    say(j.message||j.error);\n"
     "  },function(){say('The PS5 did not answer.')});\n"
@@ -1226,7 +1246,10 @@ const char ps5wk_settings_page[] =
     "  tSeg($('tGames'),[['slow','Slow down'],['pause','Pause'],['on','Carry on']],t.games,'games');tSeg($('tNotify'),[[true,'On'],[false,'Off']],t.notify,'notify');$('tGame').hidden=!v.game;$('tGame').textContent=v.game?v.game+' is running':'';\n"
     "  var p=$('tPort');if(document.activeElement!=p)p.value=t.peerPort||'';$('tPortAuto').hidden=!t.peerPort;\n"
     "  var ip=S.link&&S.link.url?S.link.url.replace(/^http:\\/\\/([^:\\/]+).*$/,'$1'):'';$('tLanRow').hidden=!(v.running&&v.lan&&ip);\n"
-    "  $('tLan').textContent=v.lanPin?'While the torrent service runs, http://'+ip+':'+v.apiPort+'/ shows the torrents, adds magnet links and .torrent files, and changes the speeds. It asks for the link server’s PIN.':'The torrent service’s page for other devices needs the link server’s PIN: put one in /data/ps5webkit/push-pin.txt. Then http://'+ip+':'+v.apiPort+'/ works while the service runs.';\n"
+    "  /* on the PS5: the torrent page's address as a QR code, as the link server's above */\n"
+    "  var tq=$('tQr'),tl=S.link&&S.link.torrentUrl;tq.textContent='';if(onPS5&&tl&&S.link.torrentQr&&v.lanPin)tq.appendChild(qrSVG(S.link.torrentQr));\n"
+    "  $('tUrl').hidden=!(onPS5&&tl&&v.lanPin);$('tUrl').textContent=tl||'';\n"
+    "  $('tLan').textContent=v.lanPin?'While the torrent service runs, http://'+ip+':'+v.apiPort+'/ shows the torrents, adds magnet links and .torrent files, and changes the speeds. It asks for the PIN for other devices (Phone and computer).':'The torrent service’s page for other devices needs a PIN: set one under Phone and computer, PIN for other devices. Then http://'+ip+':'+v.apiPort+'/ works while the service runs.';\n"
     "  $('tPortHelp').textContent='Where other people connect to the PS5. '+(v.running&&v.peerPort?'Now '+v.peerPort+(v.dhtNodes?', '+v.dhtNodes+' DHT nodes':'')+'. ':'')+'Forward it on the router (TCP and UDP) if UPnP doesn’t, for faster torrents. Empty: one the service picked at random.'}\n"
     "$('tPortSave').onclick=function(){var n=$('tPort').value.trim();tPost({peerPort:n?n:0},'tPortSave')};\n"
     "$('tPort').onkeydown=function(e){if(e.key=='Enter')$('tPortSave').onclick()};\n"

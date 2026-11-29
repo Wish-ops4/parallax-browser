@@ -664,8 +664,9 @@ the browser is closed.
   adding: the daemon has no HTTP client of its own (the browser's `/dlm`
   takes `.torrent` addresses).
 - **What the LAN may do:** no `/api/quit`, no adding by a path on the
-  console, save paths only on the drives (`/data`, `/mnt/usbN`,
-  `/mnt/extN`), and only the speed, seeding and games settings. The token
+  console, save paths only in the download folder and folders in it (the
+  review below; first the drives, `/data`, `/mnt/usbN` and `/mnt/extN`),
+  and only the speed, seeding, games and notify settings. The token
   still works from loopback; the PIN alone doesn't (a page in the browser).
 - **Files:** `push-off` at start: loopback only; made later: the LAN is
   refused. `push-pin.txt` is read again when it changes (looked at every
@@ -690,6 +691,54 @@ the browser is closed.
   open it by the console's LAN address: the network process refuses web
   content that tries (*Connections to the console itself* in the README),
   which is as it should be. Safari not tried.
+
+**The review (2026-11-29),** of all the torrent work, fixed:
+
+- **The LAN can't crowd out the browser** (`http.cpp`): a LAN request's
+  body is only read once its header has the PIN (a 16 MiB one without was
+  buffered before); loopback has its 32 connections, the LAN 16 of its
+  own and 4 from one address, with 5 s for a header and 120 s for an
+  admitted body, 32 MiB of LAN bodies at once; an exception (out of
+  memory) drops the connection, not the daemon. A request sent with its
+  FIN is answered; every reply says `X-Frame-Options: DENY`.
+- **Wrong PINs:** ten in a minute from the whole LAN and every PIN is
+  refused for five minutes (a device with many addresses got 5 a minute
+  from each); the link server has the same limit (10 an address, 20 in
+  all). The page stops polling with a PIN that was wrong (it locked itself
+  out in 5 s). `push-pin.txt` is read each time (every 2 s at most): its
+  mtime + size stamp could miss a shorter PIN. Settings sets the PIN
+  ("PIN for other devices", Phone and computer), and the link server
+  takes it at once.
+- **The LAN saves only into the download folder** (option a): the drives
+  let a PIN holder write or delete files anywhere on them.
+- **An alert for a torrent removed meanwhile** threw `invalid torrent
+  handle` out of the main loop and the daemon ended without saving: each
+  alert is caught, the removed are skipped, and anything else thrown in
+  the loop ends it properly. 50 rounds of 30 removes during metadata
+  passed (it ended in about 20).
+- **A v2 magnet link whose torrent is hybrid** went at the next start
+  (its resume file checked against the v1 hash only): either hash now,
+  and adding its `.torrent` again finds the same torrent.
+- **Check the files on a paused torrent** runs it for the check and pauses
+  it again (libtorrent left it at 0%, unchecked). A recheck doesn't send
+  the "finished" notification again.
+- **settings.json** with a key this version doesn't know loses only that
+  key (all of them before); the daemon's JSON is always valid UTF-8
+  (U+FFFD for a byte that isn't); the free space is shared by the torrents
+  on a drive.
+- **The browser:** a `.torrent` from a page asks first, like a magnet
+  link, with its files; a folder that already has its name asks for a
+  second press. Magnet links are checked as the daemon checks them, and a
+  page can't open the dialog without a press while another waits. A
+  settings push the daemon refuses goes again one at a time (one bad
+  value lost them all), a 5xx is sent again in 30 s, and a peer port set
+  here wins over the daemon's. A remove or add sent again after no answer
+  is taken as done. Torrent ids and numbers from the daemon are checked;
+  torrents.ini is written by one thread at a time. Settings, Downloads
+  shows the LAN page's address as a QR code on the PS5.
+- **Mac:** 143 checks (the LAN limits, the PIN change, the save folder,
+  the hybrid magnet link, recheck while paused, UTF-8, settings.json).
+  Not on the console yet.
 
 ### 6. Later, if wanted
 

@@ -61,7 +61,7 @@ a{color:var(--accent)}
 <p class="help">Unpacking and installing what you downloaded are in the browser: Downloads in its menu (Options, then R1), or its download manager at <a id="dlm" href="#"></a>.</p>
 </section>
 </main><script>
-var pin='',list=null,S=null,armed='',details={},openIds={},ok=false,lost=false,timer=0,dlmURL='http://'+location.hostname+':9040/dlm';
+var pin='',list=null,S=null,armed='',details={},openIds={},ok=false,lost=false,timer=0,waitPin=false,dlmURL='http://'+location.hostname+':9040/dlm';
 try{pin=sessionStorage.getItem('ps5pin')||''}catch(e){}
 var q=new URLSearchParams(location.search);if(q.get('pin')){pin=q.get('pin');history.replaceState(null,'',location.pathname)}
 function $(id){return document.getElementById(id)}
@@ -75,9 +75,11 @@ function api(method,path,body){var h={'Accept':'application/json'};if(pin)h['X-P
 function onPS5(){return location.hostname=='127.0.0.1'||location.hostname=='localhost'}
 function refused(j){$('app').hidden=true;
   if(onPS5()){$('refused').hidden=false;$('refused').textContent='On the PS5 itself, torrents are in the browser’s Downloads (Options, then R1). This page is for a phone or a computer.';return}
-  if(j.pin){$('pinbox').hidden=false;$('refused').hidden=true;$('pinmsg').textContent=j.error=='wrong PIN'?'That PIN isn’t right.':j.error=='PIN needed'?'This PS5 asks for the link server’s PIN.':j.error;if(document.activeElement!=$('pin'))$('pin').focus();return}
+  if(j.pin){/* no more requests with this PIN: each wrong one counts, and five lock this device out for a minute */
+    waitPin=true;if(j.error=='wrong PIN'){pin='';try{sessionStorage.removeItem('ps5pin')}catch(e){}}
+    $('pinbox').hidden=false;$('refused').hidden=true;$('pinmsg').textContent=j.error=='wrong PIN'?'That PIN isn’t right.':j.error=='PIN needed'?'This PS5 asks for the link server’s PIN.':j.error;if(document.activeElement!=$('pin'))$('pin').focus();return}
   $('pinbox').hidden=true;$('refused').hidden=false;
-  $('refused').innerHTML=/no PIN/.test(j.error||'')?'<div class="name">This page needs a PIN</div><p class="help">Anyone on your network could add torrents and delete what they downloaded, so the PS5 asks for a PIN first: put one (4 digits or more) in <b>/data/ps5webkit/push-pin.txt</b> by FTP, the same PIN as the browser’s link server. The page works once it’s there.</p>':'<div class="name">Refused</div><p class="help">'+esc(j.error||'')+'</p>'}
+  $('refused').innerHTML=/no PIN/.test(j.error||'')?'<div class="name">This page needs a PIN</div><p class="help">Anyone on your network could add torrents and delete what they downloaded, so the PS5 asks for a PIN first: set one (4 digits or more) on the PS5: the browser’s Settings, <b>Phone and computer</b>, PIN for other devices. The page works once it’s set.</p>':'<div class="name">Refused</div><p class="help">'+esc(j.error||'')+'</p>'}
 function load(){api('GET','/api/torrents').then(function(j){
     if(j._status==403){refused(j);return}
     if(j._status!=200){say(j.error||('The PS5 answered '+j._status));return}
@@ -87,8 +89,8 @@ function load(){api('GET','/api/torrents').then(function(j){
   function(){if(ok){lost=true;$('lost').hidden=false;
     $('lost').innerHTML='<div class="name">The torrent service isn’t answering</div><p class="help">It ends itself once nothing is left to do, and the PS5 may be in rest mode. To add a torrent now, use the browser’s download manager: <a href="'+esc(dlmURL)+'">'+esc(dlmURL)+'</a> (the browser starts the service). This page carries on when the service is back.</p>'}})
   .then(schedule,schedule)}
-function schedule(){clearTimeout(timer);timer=setTimeout(function(){if(document.hidden)schedule();else load()},lost?5000:1000)}
-document.addEventListener('visibilitychange',function(){if(!document.hidden)load()});
+function schedule(){clearTimeout(timer);if(waitPin)return;timer=setTimeout(function(){if(document.hidden)schedule();else load()},lost||$('app').hidden?5000:1000)}
+document.addEventListener('visibilitychange',function(){if(!document.hidden&&!waitPin)load()});
 function loadSettings(){api('GET','/api/settings').then(function(j){if(j._status==200){S=j;renderSettings();$('saveTo').textContent='Saved on the PS5 in '+j.save_path+' (the browser’s download folder).'}})}
 function act(id,what,body){return api('POST','/api/torrent/'+id+'/'+what,body||{}).then(function(j){if(j._status!=200)say(j.error||'That didn’t work');load()},function(){say('The PS5 didn’t answer')})}
 function btn(k,text,cls){return'<button data-k="'+esc(k)+'" class="'+(cls||'')+(armed==k?' armed':'')+'">'+esc(armed==k?'Press again: '+text:text)+'</button>'}
@@ -141,10 +143,10 @@ function added(j,what){if(j._status==200){say(j.existing?'That torrent is in the
 $('addMagnet').onclick=function(){var m=$('magnet').value.trim();if(!/^magnet:\?/i.test(m)){say('That isn’t a magnet link.');return}
   api('POST','/api/add',{magnet:m}).then(function(j){if(j._status==200)$('magnet').value='';added(j,'the magnet link')},function(){say('The PS5 didn’t answer')})};
 $('magnet').onkeydown=function(e){if(e.key=='Enter')$('addMagnet').onclick()};
-$('file').onchange=function(){var f=this.files[0];this.value='';if(!f)return;if(f.size>16*1024*1024){say('That file is too big for a .torrent.');return}
+$('file').onchange=function(){var f=this.files[0];this.value='';if(!f)return;if(f.size>12*1024*1024){say('That file is too big for a .torrent (12 MB at most).');return}
   var r=new FileReader();r.onload=function(){var bytes=new Uint8Array(r.result),bin='';for(var i=0;i<bytes.length;i+=32768)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+32768));
     api('POST','/api/add',{torrent:btoa(bin)}).then(function(j){added(j,f.name)},function(){say('The PS5 didn’t answer')})};r.readAsArrayBuffer(f)};
-$('pinok').onclick=function(){pin=$('pin').value.trim();try{sessionStorage.setItem('ps5pin',pin)}catch(e){}load()};
+$('pinok').onclick=function(){pin=$('pin').value.trim();if(!pin)return;try{sessionStorage.setItem('ps5pin',pin)}catch(e){}waitPin=false;load()};
 $('pin').onkeydown=function(e){if(e.key=='Enter')$('pinok').onclick()};
 $('dlm').href=dlmURL;$('dlm').textContent=dlmURL;
 load();

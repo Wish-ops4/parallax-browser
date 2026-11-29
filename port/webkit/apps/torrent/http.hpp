@@ -4,7 +4,13 @@
  * complete request goes to the handler there. One request per connection
  * (each reply closes it), a body only with Content-Length, and limits on
  * the header (16 KiB), the body (16 MiB: a big .torrent in base64), the
- * number of connections (32) and the time a connection may take (15 s).
+ * number of connections and the time a connection may take (15 s).
+ *
+ * The LAN can't crowd out the browser: loopback has 32 connections of its
+ * own, the LAN 16 (4 from one address), and a LAN request has 5 s for its
+ * header. Its body is only read once the gate (the daemon's PIN check,
+ * from the header alone) lets it in: then it has 120 s, and the LAN's
+ * bodies together are held to 32 MiB.
  */
 #pragma once
 
@@ -36,6 +42,9 @@ struct Response {
 class HttpServer {
 public:
     using Handler = std::function<Response(const Request&)>;
+    /* For a LAN request, once its header is in (no body yet): false and
+     * the reply to send, without reading the body. */
+    using Gate = std::function<bool(const Request&, Response&)>;
 
     ~HttpServer() { close(); }
 
@@ -47,7 +56,7 @@ public:
 
     /* Waits up to timeoutMs for connections and data, and answers every
      * complete request with the handler. */
-    void poll(int timeoutMs, const Handler& handler);
+    void poll(int timeoutMs, const Handler& handler, const Gate& gate);
 
     void close();
     int port() const { return m_port; }
@@ -61,10 +70,13 @@ private:
         time_t started = 0;
         std::string peer;
         bool loopback = false;
+        bool admitted = false; /* the gate let its body in */
+        bool eof = false;      /* the client has sent all it will */
+        size_t body = 0;       /* the body it said it has, once admitted */
     };
     void accept();
     /* false: drop the connection. */
-    bool read(Client&, const Handler&);
+    bool read(Client&, const Handler&, const Gate&);
     bool write(Client&);
     void reply(Client&, const Response&);
 

@@ -36,9 +36,11 @@
  * it changes. Without a PIN (or with push-off made later) the LAN gets the
  * page and /api/status, nothing else, as /dlm on the link server. From the
  * LAN: no /api/quit, no adding by a path on the console, save paths only
- * on the console's drives (/data, /mnt/usbN, /mnt/extN), and only the
- * speed, seeding and games settings. Five wrong PINs from an address and it
- * waits a minute.
+ * in the download folder (the save_path setting) and folders in it, and
+ * only the speed, seeding, games and notify settings. Five wrong PINs from
+ * an address and it waits a minute; ten in a minute from the whole LAN and
+ * every PIN is refused for five. A LAN request's body is only read once its
+ * header has the PIN (http.hpp).
  * On the Mac only (the tests): --free-mb <n> for the free space every drive
  * has; the debug-app file holds the title ID of a game "in front".
  *
@@ -57,7 +59,8 @@
  * file. Only a real download: not a recheck, nor a start with it done.
  *
  * The id of a torrent is its v1 info hash in hex, or the v2 one for a
- * v2-only torrent, as known when it was added.
+ * v2-only torrent, as known when it was added: a v2 magnet link's torrent
+ * that turns out to be hybrid keeps its v2 id.
  */
 #include "http.hpp"
 #include "json.hpp"
@@ -440,6 +443,12 @@ std::string idFor(const lt::info_hash_t& ih)
     return ih.has_v1() ? hexOf(ih.v1) : hexOf(ih.v2);
 }
 
+/* id is one of the torrent's hashes. */
+bool hasId(const lt::info_hash_t& ih, const std::string& id)
+{
+    return (ih.has_v1() && hexOf(ih.v1) == id) || (ih.has_v2() && hexOf(ih.v2) == id);
+}
+
 bool isId(const std::string& s)
 {
     if (s.size() != 40 && s.size() != 64)
@@ -689,6 +698,8 @@ struct Entry {
     std::int64_t seedSecondsBase = 0;
     /* Paused by us, and why (no space): the row's error until resumed. */
     std::string note;
+    bool notified = false;     /* the "finished" notification went (this run) */
+    bool pauseAfterCheck = false; /* checked while paused: paused again after */
 };
 
 /* Free bytes for a non-root user on the drive that holds path (its nearest
@@ -735,9 +746,10 @@ public:
     void start()
     {
         std::shared_ptr<State> state = m_state; /* the thread's own reference: it may outlive the daemon at exit */
-        std::thread([state] {
+        std::string debugApp = gDir + "/debug-app"; /* the thread's own: no globals after main returns */
+        std::thread([state, debugApp] {
             while (!state->quit) {
-                std::string app = look();
+                std::string app = look(debugApp);
                 {
                     std::lock_guard<std::mutex> g(state->lock);
                     state->app = app;
@@ -766,14 +778,15 @@ private:
         std::string app; /* the title ID in front, "" none */
         std::atomic<bool> quit { false };
     };
-    static std::string look()
+    static std::string look(const std::string& debugApp)
     {
 #ifdef __APPLE__
         std::string text;
-        std::ifstream f(gDir + "/debug-app");
+        std::ifstream f(debugApp);
         std::getline(f, text);
         return text;
 #else
+        (void)debugApp;
         if (!sceLncUtilGetAppIdOfRunningBigApp || !sceLncUtilGetAppTitleId)
             return "";
         int app = sceLncUtilGetAppIdOfRunningBigApp();
@@ -831,13 +844,15 @@ struct Lan {
     bool listening = false; /* on every address (no push-off at start) */
     bool off = false;       /* push-off now */
     std::string pin;        /* "" none */
-    time_t pinStamp = -1, offStamp = -1;
     std::chrono::steady_clock::time_point checked {};
     struct Tries {
         int wrong = 0;
         std::chrono::steady_clock::time_point until {};
     };
     std::map<std::string, Tries> tries; /* by address */
+    /* Every address together: a device can have many. */
+    int wrongNow = 0;
+    std::chrono::steady_clock::time_point wrongSince {}, allUntil {};
 
     void refresh()
     {
@@ -846,30 +861,24 @@ struct Lan {
             return;
         checked = now;
         struct stat st;
-        time_t offNow = stat((gDataDir + "/push-off").c_str(), &st) == 0 ? st.st_mtime : 0;
-        off = offNow != 0;
-        offStamp = offNow;
-        time_t pinNow = stat((gDataDir + "/push-pin.txt").c_str(), &st) == 0 ? st.st_mtime + st.st_size : 0;
-        if (pinNow != pinStamp) {
-            pinStamp = pinNow;
-            std::string text;
-            std::ifstream f(gDataDir + "/push-pin.txt");
-            std::getline(f, text);
-            size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
-            pin = a == std::string::npos ? "" : text.substr(a, b - a + 1);
-        }
+        off = stat((gDataDir + "/push-off").c_str(), &st) == 0;
+        /* Read each time (every 2 s at most): a stamp can miss a change. */
+        std::string text;
+        std::ifstream f(gDataDir + "/push-pin.txt");
+        std::getline(f, text);
+        size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
+        pin = a == std::string::npos ? "" : text.substr(a, b - a + 1);
     }
 };
 
-/* A save path the LAN may give: on the console's drives, no "..". */
-bool lanSavePath(const std::string& p)
+/* A save path the LAN may give: the download folder or one in it, no "..". */
+bool lanSavePath(const std::string& p, std::string folder)
 {
-    bool place = p.compare(0, 6, "/data/") == 0 || p.compare(0, 8, "/mnt/usb") == 0 || p.compare(0, 8, "/mnt/ext") == 0;
-#ifdef __APPLE__
-    place = place || p.compare(0, gDir.size() + 1, gDir + "/") == 0 || p.compare(0, 5, "/tmp/") == 0 || p.compare(0, 9, "/private/") == 0;
-#endif
-    return place && p.find("/../") == std::string::npos && (p.size() < 3 || p.compare(p.size() - 3, 3, "/..") != 0)
-        && p.find("/./") == std::string::npos && p.size() < 900;
+    while (folder.size() > 1 && folder.back() == '/')
+        folder.pop_back();
+    bool inside = p == folder || p == folder + "/" || p.compare(0, folder.size() + 1, folder + "/") == 0;
+    return !folder.empty() && inside && p.find("/../") == std::string::npos && (p.size() < 3 || p.compare(p.size() - 3, 3, "/..") != 0)
+        && p.find("/./") == std::string::npos && (p.size() < 2 || p.compare(p.size() - 2, 2, "/.") != 0) && p.size() < 900;
 }
 
 volatile sig_atomic_t gSignal = 0;
@@ -890,6 +899,7 @@ private:
     bool loadToken();
     void loadResumeFiles();
     void handleAlerts();
+    void handleAlert(lt::alert*);
     void tick();
     void shutdown();
     void saveResume(const lt::torrent_handle& h, lt::resume_data_flags_t extra = {});
@@ -915,6 +925,9 @@ private:
     static bool hasWork(const std::vector<lt::torrent_status>&);
 
     pt::Response handle(const pt::Request&);
+    /* From the LAN: the PIN; "" and authorized, or why not. */
+    std::string lanAuthorize(const pt::Request&, bool& authorized);
+    bool gate(const pt::Request&, pt::Response&);
     pt::Response apiStatus(bool full);
     pt::Response apiAdd(const Json&);
     pt::Response apiTorrent(const std::string& id);
@@ -983,17 +996,35 @@ void Daemon::watchGame()
 /* Downloading torrents the drive can't hold the rest of: paused, with why. */
 void Daemon::checkSpace(const std::vector<lt::torrent_status>& all)
 {
-    std::map<std::string, long long> freeOn; /* save path: free bytes (one statvfs each) */
+    /* by drive (one statvfs each): the torrents on one share its free space,
+     * each one's rest taken off for the ones after it */
+    std::map<std::string, long long> freeOn;
     for (auto& st : all) {
         if (st.errc || isStopped(st) || st.is_finished || !st.has_metadata)
             continue;
         long long need = st.total_wanted - st.total_wanted_done;
         if (need <= 0)
             continue;
-        auto f = freeOn.find(st.save_path);
-        long long free = f != freeOn.end() ? f->second : (freeOn[st.save_path] = freeBytes(st.save_path));
-        if (free < 0 || free - kSpaceReserve >= need)
+        std::string drive = st.save_path;
+        struct stat sb;
+        for (std::string p = st.save_path; !p.empty();) { /* its nearest folder that's there */
+            if (stat(p.c_str(), &sb) == 0) {
+                drive = "dev " + std::to_string((long long)sb.st_dev);
+                break;
+            }
+            size_t slash = p.find_last_of('/');
+            if (slash == std::string::npos || p == "/")
+                break;
+            p = slash ? p.substr(0, slash) : "/";
+        }
+        auto f = freeOn.find(drive);
+        long long& free = f != freeOn.end() ? f->second : (freeOn[drive] = freeBytes(st.save_path));
+        if (free < 0)
             continue;
+        if (free - kSpaceReserve >= need) {
+            free -= need;
+            continue;
+        }
         const std::string* id = idOf(st.handle);
         if (!id)
             continue;
@@ -1011,8 +1042,16 @@ bool Daemon::loadSettings()
     Json j;
     std::string path = gDir + "/settings.json";
     if (readText(path, text)) {
-        if (!Json::parse(text, j, why) || !m_settings.apply(j, why))
-            say("settings.json: %s: using the defaults", why.c_str());
+        if (!Json::parse(text, j, why) || !j.isObject()) {
+            say("settings.json: %s: using the defaults", why.empty() ? "not an object" : why.c_str());
+        } else {
+            /* One at a time: a key this version doesn't know (a newer
+             * one's), or a bad value, loses only that setting. */
+            for (auto& kv : j.members()) {
+                if (!m_settings.apply(Json::object().set(kv.first, kv.second), why))
+                    say("settings.json: %s: left out", why.c_str());
+            }
+        }
     }
     if (m_settings.peerPort == 0) {
         m_settings.peerPort = randomPeerPort();
@@ -1086,7 +1125,9 @@ void Daemon::loadResumeFiles()
             p = lt::read_resume_data(buf, ec);
         else
             ec = lt::errors::make_error_code(lt::errors::invalid_file_tag);
-        if (!ec && idFor(p.ti ? p.ti->info_hashes() : p.info_hashes) != id && idFor(p.info_hashes) != id)
+        /* Either hash: a v2 magnet link's torrent keeps its v2 id once its
+         * metadata shows it's hybrid. */
+        if (!ec && !hasId(p.ti ? p.ti->info_hashes() : p.info_hashes, id) && !hasId(p.info_hashes, id))
             ec = lt::errors::make_error_code(lt::errors::mismatching_info_hash);
         lt::torrent_handle h;
         if (!ec)
@@ -1224,13 +1265,25 @@ void Daemon::handleAlerts()
     std::vector<lt::alert*> alerts;
     m_session->pop_alerts(&alerts);
     for (lt::alert* a : alerts) {
+        try {
+            handleAlert(a);
+        } catch (const std::exception& e) {
+            /* A torrent removed since the alert: its handle throws. */
+            say("[%s] not handled: %s", a->what(), e.what());
+        }
+    }
+}
+
+void Daemon::handleAlert(lt::alert* a)
+{
+    {
         if (gDebug && !lt::alert_cast<lt::session_stats_alert>(a))
             say("[%s] %s", a->what(), a->message().c_str());
         if (auto* ra = lt::alert_cast<lt::save_resume_data_alert>(a)) {
             m_pendingSaves--;
             const std::string* id = idOf(ra->handle);
             if (!id)
-                continue; /* removed since */
+                return; /* removed since */
             std::vector<char> buf = lt::write_resume_data_buf(ra->params);
             if (!writeFile(resumePath(*id), buf.data(), buf.size()))
                 say("%s: can't write its resume data: %s", id->c_str(), strerror(errno));
@@ -1239,16 +1292,23 @@ void Daemon::handleAlerts()
             if (fa->error != lt::errors::resume_data_not_modified)
                 say("%s: resume data not saved: %s", fa->torrent_name(), fa->error.message().c_str());
         } else if (auto* ma = lt::alert_cast<lt::metadata_received_alert>(a)) {
+            if (!idOf(ma->handle))
+                return; /* removed since */
             if (auto ti = ma->handle.torrent_file())
                 say("%s: metadata: %.1f MB, %d files, %d pieces of %d KiB", ti->name().c_str(),
                     double(ti->total_size()) / 1e6, ti->num_files(), ti->num_pieces(), ti->piece_length() / 1024);
             saveResume(ma->handle);
             m_checkSpace = true;
         } else if (auto* tf = lt::alert_cast<lt::torrent_finished_alert>(a)) {
+            const std::string* id = idOf(tf->handle);
+            if (!id)
+                return; /* removed since */
+            Entry& e = m_torrents[*id];
             auto st = tf->handle.status();
-            if (st.total_payload_download > 0) {
+            if (st.total_payload_download > 0 && !e.notified) {
                 say("%s: finished (%.1f MB this time, memory %.0f MB)", tf->torrent_name(),
                     double(st.total_payload_download) / 1e6, memoryMB());
+                e.notified = true; /* not again after a recheck */
                 if (m_settings.notify && !m_gameWatch.browserInFront())
                     notifyTV(st.name + " has finished downloading (" + sizeText(st.total_wanted) + ")");
             }
@@ -1261,7 +1321,20 @@ void Daemon::handleAlerts()
         } else if (auto* da = lt::alert_cast<lt::torrent_deleted_alert>(a)) {
             say("%s: files deleted", da->torrent_name());
         } else if (auto* dfa = lt::alert_cast<lt::torrent_delete_failed_alert>(a)) {
-            say("%s: files not deleted: %s", dfa->torrent_name(), dfa->error.message().c_str());
+            if (dfa->error) /* a magnet link with no metadata yet: none to delete */
+                say("%s: files not deleted: %s", dfa->torrent_name(), dfa->error.message().c_str());
+        } else if (auto* tc = lt::alert_cast<lt::torrent_checked_alert>(a)) {
+            const std::string* id = idOf(tc->handle);
+            if (!id)
+                return;
+            Entry& e = m_torrents[*id];
+            if (e.pauseAfterCheck) { /* checked while paused: paused again */
+                e.pauseAfterCheck = false;
+                tc->handle.unset_flags(lt::torrent_flags::auto_managed);
+                tc->handle.pause();
+                say("%s: checked: paused again", id->c_str());
+            }
+            saveResume(tc->handle);
         } else if (auto* ls = lt::alert_cast<lt::listen_succeeded_alert>(a)) {
             if (ls->socket_type == lt::socket_type_t::tcp) {
                 m_listenPort = ls->port;
@@ -1398,6 +1471,70 @@ bool goodHost(const std::string& hostHeader)
     return false;
 }
 
+std::string Daemon::lanAuthorize(const pt::Request& req, bool& authorized)
+{
+    m_lan.refresh();
+    auto now = std::chrono::steady_clock::now();
+    std::string pin = req.header("x-ps5-pin");
+    if (pin.empty())
+        pin = req.param("pin");
+    if (m_lan.off)
+        return "push-off: the PS5 lets no other device in (Settings, Link server on the network)";
+    if (m_lan.pin.empty())
+        return "no PIN: set one in the browser's Settings (Phone and computer) to use this page";
+    if (now < m_lan.allUntil)
+        return "too many wrong PINs on this network: wait five minutes";
+    Lan::Tries& t = m_lan.tries[req.peer];
+    if (now < t.until)
+        return "too many wrong PINs: wait a minute";
+    if (pin.empty())
+        return "PIN needed";
+    if (sameSecret(pin, m_lan.pin)) {
+        t.wrong = 0;
+        authorized = true;
+        return "";
+    }
+    if (++t.wrong >= 5) {
+        t.wrong = 0;
+        t.until = now + std::chrono::seconds(60);
+        say("LAN: five wrong PINs from %s: refused for a minute", req.peer.c_str());
+    }
+    if (now - m_lan.wrongSince > std::chrono::seconds(60)) {
+        m_lan.wrongSince = now;
+        m_lan.wrongNow = 0;
+    }
+    if (++m_lan.wrongNow >= 10) {
+        m_lan.wrongNow = 0;
+        m_lan.allUntil = now + std::chrono::minutes(5);
+        say("LAN: ten wrong PINs in a minute: every PIN refused for five minutes");
+    }
+    if (m_lan.tries.size() > 256) { /* the ones with nothing to remember */
+        for (auto i = m_lan.tries.begin(); i != m_lan.tries.end();)
+            i = i->second.wrong == 0 && now >= i->second.until ? m_lan.tries.erase(i) : std::next(i);
+        if (m_lan.tries.size() > 4096)
+            m_lan.tries.clear(); /* the limit for the whole LAN still holds */
+    }
+    return "wrong PIN";
+}
+
+/* A LAN request with its header in: its body is only read with the PIN
+ * (or the token). The page and /api/status need neither. */
+bool Daemon::gate(const pt::Request& req, pt::Response& out)
+{
+    const std::string& p = req.path;
+    const std::string& length = req.header("content-length");
+    if ((length.empty() || length == "0") && (p == "/" || p == "/index.html" || p == "/api/status" || req.method == "OPTIONS"))
+        return true; /* the handler answers (or refuses) these */
+    if (sameSecret(req.header("x-ps5wk-token"), m_token))
+        return true;
+    bool authorized = false;
+    std::string why = lanAuthorize(req, authorized);
+    if (authorized)
+        return true;
+    out = reply(403, fail(why).set("pin", !m_lan.off && !m_lan.pin.empty()));
+    return false;
+}
+
 pt::Response Daemon::handle(const pt::Request& req)
 {
     bool lan = !req.loopback;
@@ -1424,34 +1561,8 @@ pt::Response Daemon::handle(const pt::Request& req)
     }
     /* From the LAN: the link server's PIN instead of the token. */
     std::string lanRefused;
-    if (lan && !authorized) {
-        auto now = std::chrono::steady_clock::now();
-        Lan::Tries& t = m_lan.tries[req.peer];
-        std::string pin = req.header("x-ps5-pin");
-        if (pin.empty())
-            pin = req.param("pin");
-        if (m_lan.off)
-            lanRefused = "push-off: the PS5 lets no other device in (Settings, Link server on the network)";
-        else if (m_lan.pin.empty())
-            lanRefused = "no PIN: put one in /data/ps5webkit/push-pin.txt (the link server's) to use this page";
-        else if (now < t.until)
-            lanRefused = "too many wrong PINs: wait a minute";
-        else if (pin.empty())
-            lanRefused = "PIN needed";
-        else if (!sameSecret(pin, m_lan.pin)) {
-            lanRefused = "wrong PIN";
-            if (++t.wrong >= 5) {
-                t.wrong = 0;
-                t.until = now + std::chrono::seconds(60);
-                say("LAN: five wrong PINs from %s: refused for a minute", req.peer.c_str());
-            }
-        } else {
-            t.wrong = 0;
-            authorized = true;
-        }
-        if (m_lan.tries.size() > 256)
-            m_lan.tries.clear();
-    }
+    if (lan && !authorized)
+        lanRefused = lanAuthorize(req, authorized);
     if (p == "/api/status") {
         if (!get)
             return reply(405, fail("GET only"));
@@ -1498,8 +1609,8 @@ pt::Response Daemon::handle(const pt::Request& req)
             if (!body["path"].isNull())
                 return reply(403, fail("from another device: a magnet link or a .torrent's contents, not a path"));
             const Json& save = body["save_path"];
-            if (!save.isNull() && !(save.isString() && lanSavePath(save.string())))
-                return reply(403, fail("save_path must be on the PS5's drives (/data, /mnt/usbN, /mnt/extN)"));
+            if (!save.isNull() && !(save.isString() && lanSavePath(save.string(), m_settings.savePath)))
+                return reply(403, fail("from another device: save_path must be the download folder (" + m_settings.savePath + ") or a folder in it"));
         }
         return apiAdd(body);
     }
@@ -1641,9 +1752,24 @@ pt::Response Daemon::apiAdd(const Json& body)
         }
     }
 
-    /* Added before: it gets the trackers and peers given now. */
+    /* Added before (by either hash: a v2 magnet link's torrent may be
+     * hybrid): it gets the trackers and peers given now. */
     std::string id = idFor(p.ti ? p.ti->info_hashes() : p.info_hashes);
     auto existing = m_torrents.find(id);
+    if (existing == m_torrents.end()) {
+        const lt::info_hash_t ih = p.ti ? p.ti->info_hashes() : p.info_hashes;
+        for (auto i = m_torrents.begin(); i != m_torrents.end() && existing == m_torrents.end(); ++i) {
+            if (hasId(ih, i->first))
+                existing = i;
+            else if (i->second.handle.is_valid()) {
+                lt::info_hash_t theirs = i->second.handle.info_hashes();
+                if ((ih.has_v1() && theirs.has_v1() && ih.v1 == theirs.v1) || (ih.has_v2() && theirs.has_v2() && ih.v2 == theirs.v2))
+                    existing = i;
+            }
+        }
+        if (existing != m_torrents.end())
+            id = existing->first;
+    }
     if (existing != m_torrents.end()) {
         const lt::torrent_handle& h = existing->second.handle;
         for (auto& t : p.trackers)
@@ -1778,6 +1904,13 @@ pt::Response Daemon::apiAction(const std::string& id, const std::string& action,
         m_checkSpace = true; /* paused again at once if there still isn't room */
         say("%s: resumed", id.c_str());
     } else if (action == "recheck") {
+        /* A paused torrent only checks once it runs: it runs for the check
+         * and is paused again after it (torrent_checked_alert). */
+        lt::torrent_status st = h.status(lt::status_flags_t {});
+        if (isStopped(st)) {
+            it->second.pauseAfterCheck = true;
+            h.resume();
+        }
         h.force_recheck();
         m_idle = false;
         say("%s: checking its files again", id.c_str());
@@ -1786,8 +1919,8 @@ pt::Response Daemon::apiAction(const std::string& id, const std::string& action,
         if (!del.isNull() && !del.isBool())
             return reply(400, fail("delete_files must be true or false"));
         bool deleteFiles = del.isBool() && del.boolean();
+        m_ids.erase(h); /* first: an expired handle's hash changes */
         m_session->remove_torrent(h, deleteFiles ? lt::session_handle::delete_files : lt::remove_flags_t {});
-        m_ids.erase(h);
         m_torrents.erase(it);
         unlink(resumePath(id).c_str());
         say("%s: removed%s", id.c_str(), deleteFiles ? ", its files too" : "");
@@ -1881,15 +2014,21 @@ int Daemon::run()
     tick(); /* knows at once whether there's anything to do */
     auto lastTick = std::chrono::steady_clock::now();
     auto handler = [this](const pt::Request& r) { return handle(r); };
+    auto gateFn = [this](const pt::Request& r, pt::Response& out) { return gate(r, out); };
     while (m_stopWhy.empty()) {
-        m_http.poll(200, handler);
-        handleAlerts();
-        if (gSignal)
-            stop("signal " + std::to_string(int(gSignal)));
-        auto now = std::chrono::steady_clock::now();
-        if (now - lastTick >= std::chrono::seconds(1)) {
-            lastTick = now;
-            tick();
+        try {
+            m_http.poll(200, handler, gateFn);
+            handleAlerts();
+            if (gSignal)
+                stop("signal " + std::to_string(int(gSignal)));
+            auto now = std::chrono::steady_clock::now();
+            if (now - lastTick >= std::chrono::seconds(1)) {
+                lastTick = now;
+                tick();
+            }
+        } catch (const std::exception& e) {
+            /* Ends properly: the resume data is saved. */
+            stop(std::string("an exception: ") + e.what());
         }
     }
     shutdown();
