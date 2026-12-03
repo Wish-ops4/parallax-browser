@@ -1,0 +1,29 @@
+# After deps patch libsoup/0002 (cookie writes batched), build of 2026-12-03 22:13
+## PS5WK_PROFILE=1
+# # ps5prof 3 tag=network2 pid=180 start_ms=10945884 mode=cpu 
+sync0 1796337028.92 23085
+M theverge.com/cold 1796337038.30 1796337040.93 1796337051.13 https://www.theverge.com/tech
+M theverge.com/warm 1796337055.33 1796337056.83 1796337067.03 https://www.theverge.com/tech
+M youtube.com/cold 1796337076.24 1796337080.22 1796337090.42 https://www.youtube.com/watch?v=aqz-KE-bpKQ
+M youtube.com/warm 1796337094.62 1796337096.93 1796337107.13 https://www.youtube.com/watch?v=aqz-KE-bpKQ
+end 1796337107.28
+sync1 1796337108.82 102347
+## PS5WK_PROFILE=wall
+# # ps5prof 3 tag=network2 pid=186 start_ms=11066361 mode=wall
+sync0 1796337151.65 25110
+M theverge.com/cold 1796337160.91 1796337164.92 1796337175.11 https://www.theverge.com/tech
+M theverge.com/warm 1796337179.31 1796337181.05 1796337191.24 https://www.theverge.com/tech
+M youtube.com/cold 1796337200.47 1796337204.66 1796337214.86 https://www.youtube.com/watch?v=aqz-KE-bpKQ
+M youtube.com/warm 1796337219.05 1796337221.56 1796337231.75 https://www.youtube.com/watch?v=aqz-KE-bpKQ
+end 1796337231.91
+sync1 1796337233.88 107389
+## main thread ms and ms in the cookie database (soup_cookie_jar_db_changed, flush_pending), load + 0.5 s
+after-cpu theverge.com-cold load 2.6s: main ms 319 cookie db ms 8
+after-cpu theverge.com-warm load 1.5s: main ms 35 cookie db ms 0
+after-cpu youtube.com-cold load 4.0s: main ms 377 cookie db ms 3
+after-cpu youtube.com-warm load 2.3s: main ms 216 cookie db ms 2
+after-wall theverge.com-cold load 4.0s: main ms 4716 cookie db ms 46
+after-wall theverge.com-warm load 1.7s: main ms 2868 cookie db ms 0
+after-wall youtube.com-cold load 4.2s: main ms 5724 cookie db ms 16
+after-wall youtube.com-warm load 2.5s: main ms 3808 cookie db ms 20
+## no profiler, The Verge /tech, cache cleared before each cold load: cold 3.8, 1.3, 1.5 s; warm 1.8, 2.0, 1.8 s

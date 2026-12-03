@@ -18,6 +18,7 @@
 #include "../common/ps5locks.h"
 #include "../common/writetest.h" // development builds: the "writetest" task
 #include "../common/nettest.h" // development builds: the "nettest" task
+extern "C" void soup_cookie_jar_db_ps5_flush_all(void); // deps patch libsoup/0002
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1292,6 +1293,9 @@ int main(int, char**)
     } else
         pthread_join(thread, nullptr);
     LOG("%s process %llu exited with %d", type, processIdentifier, args.result);
+    // libsoup's cookie database writes changes up to a second late (deps
+    // patch libsoup/0002) and _exit runs no finalizers: write them now.
+    soup_cookie_jar_db_ps5_flush_all();
     // _exit, not exit: static destructors crashed (WebCore::Font::~Font ->
     // ThreadGlobalData, WTFCrash) every time a page's process ended, and each
     // crash made the system write a crash report for a ~600 MB payload.

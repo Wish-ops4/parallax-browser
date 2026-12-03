@@ -1,0 +1,201 @@
+--- a/libsoup/cookies/soup-cookie-jar-db.c
++++ b/libsoup/cookies/soup-cookie-jar-db.c
+@@ -58,8 +58,31 @@
+ 	guint64 max_size;
+ 	gboolean is_initializing;
+ 	GError *init_error;
++	/* PS5: the statements of the changes not yet written, in order, and
++	 * the timer that writes them; see queue_query(). */
++	GMutex pending_mutex;
++	GPtrArray *pending;
++	GSource *flush_source;
+ } SoupCookieJarDBPrivate;
+ 
++/* PS5: upstream ran every changed cookie's DELETE and INSERT as SQLite
++ * transactions of their own (journal created, written, deleted, twice per
++ * cookie) from the "changed" signal, that is on the thread that runs all
++ * network I/O, while a response's Set-Cookie headers are processed: 4.7 s
++ * of a 7.6 s load of a page whose responses set many cookies
++ * (spikes/16-network-in-title/stage0.md). The statements are queued now
++ * and written together, in order, in one transaction: FLUSH_DELAY_MS after
++ * the first of them, at once when FLUSH_AT_STATEMENTS are waiting, when
++ * the jar is finalized, and from soup_cookie_jar_db_ps5_flush_all() (a
++ * process about to end). The jar in memory is always current, so what is
++ * sent is unchanged; a process killed without notice loses the changes of
++ * at most the last FLUSH_DELAY_MS. */
++#define FLUSH_DELAY_MS 1000
++#define FLUSH_AT_STATEMENTS 512
++
++static GMutex jars_mutex;
++static GPtrArray *jars; /* every live jar, not referenced */
++
+ static void soup_cookie_jar_db_initable_iface_init (GInitableIface *iface);
+ 
+ G_DEFINE_FINAL_TYPE_WITH_CODE (SoupCookieJarDB, soup_cookie_jar_db, SOUP_TYPE_COOKIE_JAR,
+@@ -70,9 +93,21 @@
+ static gboolean db_set_max_size (SoupCookieJarDB *jar, guint64 max_size, GError **error);
+ static void soup_cookie_jar_db_constructed (GObject *object);
+ 
++static void flush_pending (SoupCookieJarDB *jar);
++
+ static void
+ soup_cookie_jar_db_init (SoupCookieJarDB *db)
+ {
++	SoupCookieJarDBPrivate *priv = soup_cookie_jar_db_get_instance_private (db);
++
++	g_mutex_init (&priv->pending_mutex);
++	priv->pending = g_ptr_array_new_with_free_func ((GDestroyNotify)sqlite3_free);
++
++	g_mutex_lock (&jars_mutex);
++	if (!jars)
++		jars = g_ptr_array_new ();
++	g_ptr_array_add (jars, db);
++	g_mutex_unlock (&jars_mutex);
+ }
+ 
+ static void
+@@ -81,6 +116,22 @@
+ 	SoupCookieJarDBPrivate *priv =
+ 		soup_cookie_jar_db_get_instance_private (SOUP_COOKIE_JAR_DB (object));
+ 
++	/* Out of the list first: flush_all holds jars_mutex while it writes,
++	 * so it is never in this jar past this point. */
++	g_mutex_lock (&jars_mutex);
++	g_ptr_array_remove_fast (jars, object);
++	g_mutex_unlock (&jars_mutex);
++
++	flush_pending (SOUP_COOKIE_JAR_DB (object));
++	g_mutex_lock (&priv->pending_mutex);
++	if (priv->flush_source) {
++		g_source_destroy (priv->flush_source);
++		g_clear_pointer (&priv->flush_source, g_source_unref);
++	}
++	g_mutex_unlock (&priv->pending_mutex);
++	g_ptr_array_unref (priv->pending);
++	g_mutex_clear (&priv->pending_mutex);
++
+ 	g_free (priv->filename);
+ 	g_clear_pointer (&priv->db, sqlite3_close);
+ 	g_clear_error (&priv->init_error);
+@@ -542,7 +593,101 @@
+ 	iface->init = soup_cookie_jar_db_initable_init;
+ }
+ 
++/* Writes what is waiting, in one transaction. The statements are taken
++ * under the lock and run outside it; SQLite serializes two writers. */
+ static void
++flush_pending (SoupCookieJarDB *jar)
++{
++	SoupCookieJarDBPrivate *priv = soup_cookie_jar_db_get_instance_private (jar);
++	GPtrArray *statements;
++	char *error = NULL;
++	guint i;
++
++	g_mutex_lock (&priv->pending_mutex);
++	if (priv->flush_source) {
++		g_source_destroy (priv->flush_source);
++		g_clear_pointer (&priv->flush_source, g_source_unref);
++	}
++	statements = priv->pending;
++	priv->pending = g_ptr_array_new_with_free_func ((GDestroyNotify)sqlite3_free);
++	g_mutex_unlock (&priv->pending_mutex);
++
++	if (statements->len > 0 && priv->db != NULL) {
++		/* Without the transaction (BEGIN refused: another one is open on
++		 * this connection) each statement still commits by itself. */
++		gboolean began = sqlite3_exec (priv->db, "BEGIN;", NULL, NULL, NULL) == SQLITE_OK;
++
++		for (i = 0; i < statements->len; i++) {
++			exec_query_with_try_create_table (priv->db, statements->pdata[i], NULL, NULL);
++			if (began && sqlite3_get_autocommit (priv->db)) {
++				/* The statement failed in a way that rolled the
++				 * whole transaction back (the database is full):
++				 * the ones before it are written again, each by
++				 * itself as upstream did, and so are the rest. */
++				guint j;
++
++				began = FALSE;
++				for (j = 0; j < i; j++)
++					exec_query_with_try_create_table (priv->db, statements->pdata[j], NULL, NULL);
++			}
++		}
++		if (began && sqlite3_exec (priv->db, "COMMIT;", NULL, NULL, &error)) {
++			g_warning ("Failed to commit cookie changes: %s", error);
++			sqlite3_free (error);
++			sqlite3_exec (priv->db, "ROLLBACK;", NULL, NULL, NULL);
++		}
++	}
++	g_ptr_array_unref (statements);
++}
++
++static gboolean
++flush_timeout (gpointer jar)
++{
++	/* flush_pending destroys and drops the source. */
++	flush_pending (SOUP_COOKIE_JAR_DB (jar));
++	return G_SOURCE_REMOVE;
++}
++
++/* Takes the statement (from sqlite3_mprintf). */
++static void
++queue_query (SoupCookieJarDB *jar, char *query)
++{
++	SoupCookieJarDBPrivate *priv = soup_cookie_jar_db_get_instance_private (jar);
++	gboolean full;
++
++	g_mutex_lock (&priv->pending_mutex);
++	g_ptr_array_add (priv->pending, query);
++	full = priv->pending->len >= FLUSH_AT_STATEMENTS;
++	if (!full && !priv->flush_source) {
++		/* On the context of the thread that changed the cookie: the one
++		 * that runs the session, so the one that is iterated. */
++		priv->flush_source = g_timeout_source_new (FLUSH_DELAY_MS);
++		g_source_set_static_name (priv->flush_source, "SoupCookieJarDB flush");
++		g_source_set_callback (priv->flush_source, flush_timeout, jar, NULL);
++		g_source_attach (priv->flush_source, g_main_context_get_thread_default ());
++	}
++	g_mutex_unlock (&priv->pending_mutex);
++
++	if (full)
++		flush_pending (jar);
++}
++
++/* PS5: writes every jar's waiting changes now, for a process that is about
++ * to end without finalizing its jars. Not in a header: declare it. */
++SOUP_AVAILABLE_IN_ALL void soup_cookie_jar_db_ps5_flush_all (void);
++
++void
++soup_cookie_jar_db_ps5_flush_all (void)
++{
++	guint i;
++
++	g_mutex_lock (&jars_mutex);
++	for (i = 0; jars && i < jars->len; i++)
++		flush_pending (jars->pdata[i]);
++	g_mutex_unlock (&jars_mutex);
++}
++
++static void
+ soup_cookie_jar_db_changed (SoupCookieJar *jar,
+ 			    SoupCookie    *old_cookie,
+ 			    SoupCookie    *new_cookie)
+@@ -558,8 +703,7 @@
+ 		query = sqlite3_mprintf (QUERY_DELETE,
+ 					 soup_cookie_get_name (old_cookie),
+ 					 soup_cookie_get_domain (old_cookie));
+-		exec_query_with_try_create_table (priv->db, query, NULL, NULL);
+-		sqlite3_free (query);
++		queue_query (SOUP_COOKIE_JAR_DB (jar), query);
+ 	}
+ 
+ 	if (new_cookie && soup_cookie_get_expires (new_cookie)) {
+@@ -575,8 +719,7 @@
+ 					 soup_cookie_get_secure (new_cookie),
+ 					 soup_cookie_get_http_only (new_cookie),
+ 					 soup_cookie_get_same_site_policy (new_cookie));
+-		exec_query_with_try_create_table (priv->db, query, NULL, NULL);
+-		sqlite3_free (query);
++		queue_query (SOUP_COOKIE_JAR_DB (jar), query);
+ 	}
+ }
+ 
