@@ -148,6 +148,12 @@ if (PS5WK_LOG_HOST)
     target_sources(ps5browser PRIVATE ${PS5_APPS_DIR}/common/writetest.c)
     target_sources(ps5wk-child PRIVATE ${PS5_APPS_DIR}/common/writetest.c)
     set_property(TARGET ps5wk-child APPEND PROPERTY COMPILE_DEFINITIONS PS5WK_WRITETEST_SYSCALLS=1)
+    # The network fetch test (common/nettest.c; POST /debug/net-test;
+    # spikes/16-network-in-title): the same libsoup requests in the title
+    # (a thread of its own, or its main loop) and, as the task "nettest", in
+    # a payload.
+    target_sources(ps5browser PRIVATE ${PS5_APPS_DIR}/common/nettest.c)
+    target_sources(ps5wk-child PRIVATE ${PS5_APPS_DIR}/common/nettest.c)
 endif ()
 # The crash guard (fatal signals reported to the log and crash-title.txt),
 # without its pthread_create wrapper (titlecrash.c).

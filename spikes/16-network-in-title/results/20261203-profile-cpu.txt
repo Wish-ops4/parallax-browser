@@ -1,0 +1,102 @@
+# PS5WK_PROFILE=1 (CPU), network2 pid 132, build 20261203-200147-b5228a3da9, pages in the browser process
+sync0 1796334042.83 26093
+marks mode=1
+M theverge.com/cold 1796334052.32 1796334059.43 1796334069.66 https://www.theverge.com/tech
+M theverge.com/warm 1796334073.93 1796334075.63 1796334085.83 https://www.theverge.com/tech
+M bbc.com/cold 1796334095.10 1796334096.45 1796334106.65 https://www.bbc.com/news
+M bbc.com/warm 1796334110.87 1796334111.53 1796334121.74 https://www.bbc.com/news
+M youtube.com/cold 1796334130.98 1796334134.73 1796334144.95 https://www.youtube.com/watch?v=aqz-KE-bpKQ
+M youtube.com/warm 1796334149.17 1796334152.04 1796334162.22 https://www.youtube.com/watch?v=aqz-KE-bpKQ
+M en.wikipedia.org/cold 1796334171.50 1796334173.49 1796334183.73 https://en.wikipedia.org/wiki/PlayStation_5
+M en.wikipedia.org/warm 1796334187.95 1796334188.82 1796334199.10 https://en.wikipedia.org/wiki/PlayStation_5
+end 1796334199.28
+sync1 1796334205.54 188636 188
+
+offset 1796334016.74 windows 188 first 1009.0 last 188636.0
+| load | load time s | main thread CPU ms in the load | share of the load | whole process ms | main ms in load + 10 s |
+|---|---|---|---|---|---|
+| theverge.com/cold | 7.1 | 782 | 11% | 1017 | 822 | 36-43-53
+| theverge.com/warm | 1.7 | 42 | 2% | 84 | 91 | 57-59-69
+| bbc.com/cold | 1.4 | 76 | 6% | 90 | 461 | 78-80-90
+| bbc.com/warm | 0.7 | 0 | 0% | 2 | 153 | 94-95-105
+| youtube.com/cold | 3.8 | 351 | 9% | 524 | 833 | 114-118-128
+| youtube.com/warm | 2.9 | 122 | 4% | 278 | 578 | 132-135-145
+| en.wikipedia.org/cold | 2.0 | 90 | 5% | 142 | 120 | 155-157-167
+| en.wikipedia.org/warm | 0.9 | 7 | 1% | 12 | 15 | 171-172-182
+
+## whole run
+====================================================================================================
+network2-132.prof: network2 pid 132, mode cpu, 11631 ms of sampled CPU over 188.6 s, 118434 signals (16559 to idle threads)
+process CPU 14823 ms = 0.08 cores over the window range
+JIT: allocations other/Baseline/DFG/FTL 0/0/0/0, 0 refused; compiles fail/Baseline/DFG/FTL/cancel 0/0/0/0/0; compile ms Baseline/DFG/FTL 0/0/0; threshold multiplier 0.00
+-- threads (CPU: last value the thread read from its own clock; sampled: CPU ms the samples stand for)
+  main (WebKit)                          5217 ms CPU (  2.8% of a core)      4233 ms sampled
+  Storage                                2990 ms CPU (  1.6% of a core)      2950 ms sampled
+  persistent                             2019 ms CPU (  1.1% of a core)      1889 ms sampled
+  unnamed (threadTrampoline)             1460 ms CPU (  0.8% of a core)       830 ms sampled
+  ReceiveQueue                           1299 ms CPU (  0.7% of a core)       821 ms sampled
+  background                              802 ms CPU (  0.4% of a core)       678 ms sampled
+  CacheStorageCache                        80 ms CPU (  0.0% of a core)        61 ms sampled
+  unnamed (threadTrampoline)               31 ms CPU (  0.0% of a core)         9 ms sampled
+  pool-24                                  29 ms CPU (  0.0% of a core)        21 ms sampled
+  CacheStorageCache                        28 ms CPU (  0.0% of a core)        21 ms sampled
+  unnamed (?)                              27 ms CPU (  0.0% of a core)         0 ms sampled
+  pool-28                                  26 ms CPU (  0.0% of a core)        19 ms sampled
+  serialBackground                         26 ms CPU (  0.0% of a core)        14 ms sampled
+  pool-30                                  24 ms CPU (  0.0% of a core)        17 ms sampled
+  ReceiveQueue                             23 ms CPU (  0.0% of a core)         7 ms sampled
+  pool-22                                  20 ms CPU (  0.0% of a core)        15 ms sampled
+  pool-25                                  18 ms CPU (  0.0% of a core)        14 ms sampled
+  unnamed (threadTrampoline)               14 ms CPU (  0.0% of a core)         7 ms sampled
+  unnamed (threadTrampoline)               13 ms CPU (  0.0% of a core)         7 ms sampled
+  pool-23                                  11 ms CPU (  0.0% of a core)         8 ms sampled
+-- thread main (WebKit): 4233 ms sampled
+   by area: (sampled while blocked) 60%, network/TLS 29%, glib main loop 8%, malloc 2%, IPC 1%, JS: runtime 0%, locks 0%, text/fonts 0%
+   leaf in libc/libkernel (counted for the caller above): 84%
+   by phase:
+      60.1%  idle (sampled while blocked)           (glib main loop 100%, locks 0%)
+      33.1%  other                                  (network/TLS 69%, glib main loop 25%, malloc 3%, IPC 2%, locks 1%)
+       6.8%  IPC dispatch                           (network/TLS 85%, malloc 12%, JS: runtime 2%, IPC 1%)
+   self: 83.6% (other module); 4.1% g_main_context_prepare_unlocked; 1.8% memmove; 1.0% fchown; 0.7% pas_thread_local_cache_flush_deallocation_log; 0.6% ProcessCommands; 0.6% inflate_fast; 0.4% WTF::Vector::reserveCapacity; 0.3% bn_mul_mont; 0.3% __wrap_clock_gettime; 0.2% g_source_unref_internal; 0.2% g_main_context_check_unlocked; 0.2% _aesni_ctr32_ghash_6x; 0.2% mmap; 0.2% asn1_item_embed_d2i; 0.1% signal_emit_valist_unlocked; 0.1% WTF::tryFastAlignedMalloc; 0.1% WTF::StringBuilder::allocateBuffer; 0.1% g_hash_table_lookup; 0.1% handlers_find; 0.1% __wrap_pthread_mutex_unlock; 0.1% g_type_check_instance_is_fundamentally_a; 0.1% g_utf8_validate_len; 0.1% EVP_DecodeUpdate; 0.1% g_mutex_lock
+   total: 84% (other module); 22% signal_emit_valist_unlocked; 22% g_signal_emit; 21% signal_emit_unlocked_R; 21% g_closure_invoke; 21% ffi_call_int; 21% ffi_call; 21% ffi_call_unix64; 21% sqlite3VdbeExec; 21% sqlite3_exec; 21% exec_query_with_try_create_table; 21% sqlite3_step; 21% soup_cookie_jar_db_changed; 21% g_cclosure_marshal_generic; 21% soup_cookie_jar_add_cookie_full; 17% io_read; 17% io_read_ready; 17% nghttp2_session_mem_recv2; 16% on_frame_recv_callback; 16% process_set_cookie_header; 13% pager_write; 9% unixOpen; 9% sqlite3BtreeInsert; 8% sqlite3VdbeHalt; 8% vdbeCommit; 8% robust_open; 8% sqlite3BtreeCommitPhaseTwo; 8% pager_end_transaction
+-- thread Storage: 2950 ms sampled
+   by area: network/TLS 92%, (sampled while blocked) 6%, glib main loop 2%
+   leaf in libc/libkernel (counted for the caller above): 97%
+   self: 97.5% (other module); 1.4% WTF::SHA1::addBytes; 1.1% WTF::SHA1::processBlock
+   total: 100% WTF::Thread::entryPoint; 97% (other module); 94% WTF::RunLoop::$_2::__invoke; 94% WTF::RunLoop::performWork; 94% WTF::RunLoop::RunLoop::$_0::__invoke; 90% std::__1::__fs::filesystem::__remove; 90% WTF::FileSystemImpl::traverseDirectory; 90% WebKit::NetworkCache::traverseDirectory; 89% WTF::FileSystemImpl::deleteFile; 3% WebKit::NetworkCache::Storage::readBlobIfNecessary; 3% WebKit::NetworkCache::BlobStorage::get; 3% WebKit::NetworkCache::Data::apply const; 3% WTF::SHA1::addBytes; 2% WTF::FileSystemImpl::readEntireFile; 2% WTF::FileSystemImpl::FileHandle::read; 2% WTF::FileSystemImpl::FileHandle::readAll; 1% WTF::SHA1::processBlock; 1% WTF::FileSystemImpl::deleteEmptyDirectory; 0% WebKit::NetworkCache::mapFile; 0% WTF::FileSystemImpl::openFile
+-- thread persistent: 1889 ms sampled
+   by area: network/TLS 69%, (sampled while blocked) 21%, glib main loop 10%
+   leaf in libc/libkernel (counted for the caller above): 99%
+   self: 99.0% (other module); 0.6% unlinkat; 0.3% sqlite3RunParser; 0.1% WTF::HashMap::inlineSet; 0.0% memmove
+   total: 100% WTF::Thread::entryPoint; 99% (other module); 79% WTF::RunLoop::$_2::__invoke; 78% WTF::RunLoop::RunLoop::$_0::__invoke; 78% WTF::RunLoop::performWork; 60% std::__1::__fs::filesystem::__remove; 59% WebKit::NetworkStorageManager::deleteDataOnDisk; 59% WebKit::OriginStorageManager::StorageBucket::deleteData; 59% WebKit::OriginStorageManager::deleteData; 59% WebKit::OriginStorageManager::StorageBucket::deleteCacheStorageData; 59% WTF::FileSystemImpl::deleteAllFilesModifiedSince; 59% WTF::FileSystemImpl::traverseDirectory; 59% WTF::FileSystemImpl::deleteFile; 8% IPC::Connection::dispatchMessageReceiverMessage; 8% WebKit::NetworkStorageManager::didReceiveMessage; 8% WTF::FileSystemImpl::overwriteEntireFile; 8% WebKit::writeSizeFile; 8% WebKit::CacheStorageCache::putRecordsInStore; 7% WTF::FileSystemImpl::openFile; 6% IPC::handleMessage; 6% WebKit::OriginQuotaManager::handleRequests; 5% unixWrite; 5% sqlite3VdbeExec; 5% sqlite3_step; 5% WebCore::SQLiteStatement::step; 4% WebCore::SQLiteDatabase::executeCommand; 4% sqlite3PagerCommitPhaseOne; 4% sqlite3VdbeHalt
+-- thread unnamed (threadTrampoline): 830 ms sampled
+   by area: other 98%, malloc 1%, locks 1%
+   leaf in libc/libkernel (counted for the caller above): 98%
+   self: 98.4% (other module); 0.6% pas_thread_local_cache_for_all; 0.3% flush_deallocation_log_for_scavenger; 0.2% scavenger_thread_main; 0.1% pas_utility_heap_for_all_allocators; 0.1% pas_local_allocator_stop; 0.1% pas_local_allocator_scavenge; 0.1% pas_segregated_size_directory_take_last_empty; 0.1% mmap
+   total: 100% scavenger_thread_main; 98% (other module); 1% pas_thread_local_cache_for_all; 1% __wrap_pthread_mutex_unlock; 0% pas_utility_heap_for_all_allocators; 0% flush_deallocation_log_for_scavenger; 0% pas_local_allocator_scavenge; 0% pas_physical_page_sharing_pool_scavenge; 0% pas_local_allocator_stop; 0% pas_segregated_size_directory_take_last_empty; 0% pas_page_sharing_pool_take_least_recently_used; 0% decommit_all; 0% decommit_impl; 0% __wrap_mmap; 0% mmap
+-- JavaScript by leaf (all threads, 11 ms): JS: runtime 100%
+-- timeline (cores per window: process | main (WebKit) | Storage | persistent | unnamed (threadT)
+
+## The Verge cold, 35-43.5 s
+====================================================================================================
+network2-132.prof: network2 pid 132, mode cpu, 1404 ms of sampled CPU over 10.0 s, 118434 signals (16559 to idle threads)
+process CPU 1481 ms = 0.16 cores over the window range
+JIT: allocations other/Baseline/DFG/FTL 0/0/0/0, 0 refused; compiles fail/Baseline/DFG/FTL/cancel 0/0/0/0/0; compile ms Baseline/DFG/FTL 0/0/0; threshold multiplier 0.00
+-- threads (CPU: last value the thread read from its own clock; sampled: CPU ms the samples stand for)
+  main (WebKit)                           948 ms CPU (  9.5% of a core)       821 ms sampled
+  Storage                                 246 ms CPU (  2.4% of a core)       244 ms sampled
+  background                              184 ms CPU (  1.8% of a core)       141 ms sampled
+  unnamed (threadTrampoline)              156 ms CPU (  1.6% of a core)        88 ms sampled
+  ReceiveQueue                             71 ms CPU (  0.7% of a core)        54 ms sampled
+  persistent                               51 ms CPU (  0.5% of a core)        44 ms sampled
+  ReceiveQueue                              8 ms CPU (  0.1% of a core)         3 ms sampled
+-- thread main (WebKit): 821 ms sampled
+   by area: network/TLS 86%, (sampled while blocked) 11%, glib main loop 1%, malloc 1%, IPC 0%, locks 0%
+   leaf in libc/libkernel (counted for the caller above): 86%
+   by phase:
+      84.7%  other                                  (network/TLS 97%, glib main loop 1%, malloc 1%, IPC 1%, locks 0%)
+      11.3%  idle (sampled while blocked)           (glib main loop 100%)
+       4.0%  IPC dispatch                           (network/TLS 100%)
+   self: 86.2% (other module); 3.6% fchown; 2.3% memmove; 1.7% ProcessCommands; 1.3% inflate_fast; 0.8% WTF::Vector::reserveCapacity; 0.6% bn_mul_mont; 0.5% handlers_find; 0.3% g_source_unref_internal; 0.3% g_object_unref; 0.3% g_logv; 0.3% signal_emit_valist_unlocked; 0.3% WTF::SHA1::addBytes; 0.3% g_mutex_lock; 0.3% bn_mulx4x_mont; 0.2% mmap; 0.2% pas_system_heap_should_supplant_bmalloc; 0.2% __wrap_malloc; 0.2% pcache1Truncate; 0.1% __wrap_pthread_mutex_unlock; 0.1% WTF::tryFastAlignedMalloc
+   total: 86% (other module); 78% g_signal_emit; 78% signal_emit_valist_unlocked; 78% g_closure_invoke; 78% signal_emit_unlocked_R; 78% soup_cookie_jar_db_changed; 78% sqlite3VdbeExec; 78% sqlite3_exec; 78% g_cclosure_marshal_generic; 78% ffi_call_int; 78% soup_cookie_jar_add_cookie_full; 78% ffi_call_unix64; 78% sqlite3_step; 78% ffi_call; 78% exec_query_with_try_create_table; 74% io_read; 74% nghttp2_session_mem_recv2; 74% io_read_ready; 74% process_set_cookie_header; 74% on_frame_recv_callback; 50% pager_write; 39% unixOpen; 35% sqlite3BtreeInsert; 35% robust_open; 27% sqlite3BtreeCommitPhaseTwo; 27% vdbeCommit; 27% pager_end_transaction; 27% sqlite3VdbeHalt; 15% sqlite3BtreeDelete; 12% unixWrite; 10% writeJournalHdr; 7% WebKit::NetworkDataTaskSoup::readCallback; 7% async_ready_callback_wrapper
+-- timeline (cores per window: process | main (WebKit) | Storage | background | unnamed (threadT)

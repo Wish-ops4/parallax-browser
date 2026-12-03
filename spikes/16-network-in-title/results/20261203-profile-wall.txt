@@ -1,0 +1,32 @@
+# PS5WK_PROFILE=wall (the main thread by wall time), network2 pid 138
+sync0 1796334302.50 20095
+marks mode=1
+M theverge.com/cold 1796334311.76 1796334319.42 1796334329.66 https://www.theverge.com/tech
+M theverge.com/warm 1796334333.89 1796334335.61 1796334345.82 https://www.theverge.com/tech
+M youtube.com/cold 1796334355.10 1796334358.86 1796334369.11 https://www.youtube.com/watch?v=aqz-KE-bpKQ
+M youtube.com/warm 1796334373.33 1796334376.40 1796334386.61 https://www.youtube.com/watch?v=aqz-KE-bpKQ
+end 1796334386.79
+sync1 1796334387.19 105394
+
+main thread, wall ms: load | sampled | in soup_cookie_jar_db_changed
+theverge.com/cold | 7632 | 4732
+theverge.com/warm | 2868 | 402
+youtube.com/cold | 4770 | 136
+
+## The Verge cold, 29-37.5 s
+====================================================================================================
+wall-network2-138.prof: network2 pid 138, mode wall, 9544 ms of sampled CPU over 10.0 s, 50064 signals (0 to idle threads)
+process CPU 1585 ms = 0.18 cores over the window range
+JIT: allocations other/Baseline/DFG/FTL 0/0/0/0, 0 refused; compiles fail/Baseline/DFG/FTL/cancel 0/0/0/0/0; compile ms Baseline/DFG/FTL 0/0/0; threshold multiplier 0.00
+-- threads (CPU: last value the thread read from its own clock; sampled: CPU ms the samples stand for)
+  main (WebKit)                             0 ms CPU (  0.0% of a core)      9544 ms sampled
+-- thread main (WebKit): 9544 ms sampled
+   by area: network/TLS 51%, (sampled while blocked) 48%, glib main loop 0%, malloc 0%, IPC 0%, locks 0%, text/fonts 0%
+   leaf in libc/libkernel (counted for the caller above): 95%
+   by phase:
+      49.2%  other                                  (network/TLS 98%, glib main loop 1%, malloc 1%, IPC 0%, locks 0%)
+      47.8%  idle (sampled while blocked)           (glib main loop 100%)
+       3.1%  IPC dispatch                           (network/TLS 97%, malloc 1%, glib main loop 1%, IPC 1%)
+   self: 95.3% (other module); 2.1% fchown; 0.2% memmove; 0.1% mmap; 0.1% g_type_value_table_peek; 0.1% __emutls_get_address; 0.1% WTF::tryFastAlignedMalloc; 0.1% ProcessCommands; 0.1% inflate_fast; 0.1% WTF::Vector::reserveCapacity; 0.1% bn_mul_mont; 0.0% signal_emit_valist_unlocked; 0.0% bmalloc_small_segregated_page_config_specialized_local_allocator_return_memory_to_page; 0.0% unixOpen; 0.0% g_list_find; 0.0% g_source_unref_internal; 0.0% g_malloc; 0.0% pas_segregated_page_construct; 0.0% g_uri_get_host; 0.0% g_get_monotonic_time; 0.0% WTF::fastFree; 0.0% g_bsearch_array_insert; 0.0% g_type_check_instance_is_fundamentally_a; 0.0% sqlite3MemCompare; 0.0% signal_id_lookup; 0.0% g_date_time_get_ymd; 0.0% generic_aes_gcm_cipher_update; 0.0% g_cclosure_marshal_generic_va; 0.0% vdbeCommit; 0.0% sqlite3BtreeDelete; 0.0% sqlite3BitvecDestroy; 0.0% soup_message_get_response_headers; 0.0% sqlite3ExprCodeTarget; 0.0% sqlite3DbMallocRawNN; 0.0% BrotliTransformDictionaryWord; 0.0% soup_header_name_from_string; 0.0% ERR_clear_error; 0.0% handler_unref_R; 0.0% sqlite3DbNNFreeNN; 0.0% WebCore::HTTPHeaderMap::HTTPHeaderMap
+   total: 95% (other module); 50% g_signal_emit; 50% signal_emit_valist_unlocked; 50% g_closure_invoke; 50% signal_emit_unlocked_R; 50% soup_cookie_jar_add_cookie_full; 50% ffi_call_unix64; 50% ffi_call; 50% ffi_call_int; 50% soup_cookie_jar_db_changed; 50% g_cclosure_marshal_generic; 50% sqlite3_exec; 50% exec_query_with_try_create_table; 49% sqlite3VdbeExec; 49% sqlite3_step; 47% io_read_ready; 47% io_read; 47% nghttp2_session_mem_recv2; 47% on_frame_recv_callback; 47% process_set_cookie_header; 30% pager_write; 26% sqlite3VdbeHalt; 26% vdbeCommit; 25% unixWrite; 15% pager_end_transaction; 15% sqlite3BtreeCommitPhaseTwo; 12% pagerAddPageToRollbackJournal; 12% sqlite3BtreeInsert; 12% sqlite3BtreeDelete; 10% sqlite3BtreeCommitPhaseOne; 10% sqlite3PagerCommitPhaseOne; 9% unixOpen; 8% writeJournalHdr; 7% robust_open; 6% pager_incr_changecounter; 4% pager_write_pagelist; 3% WTF::RunLoop::RunLoop::$_0::__invoke; 3% WTF::RunLoop::performWork; 3% WTF::RunLoop::$_2::__invoke; 3% IPC::Connection::dispatchMessage; 3% IPC::Connection::dispatchOneIncomingMessage; 3% WebKit::NetworkConnectionToWebProcess::didReceiveMessage; 3% WebKit::NetworkConnectionToWebProcess::setCookiesFromDOM
+-- timeline (cores per window: process | main (WebKit) | unnamed (?) | pool-16 | pool-14)

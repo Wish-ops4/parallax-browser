@@ -1,0 +1,434 @@
+==== round 1 of 2
+== proc=payload mode=bulk url=http://<mac>:8782/bulk/16 count=2
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 115: start: mode=bulk, 2 requests one after another of http://<mac>:8782/bulk/16; 8 KB per read, priority 10, 6 connections per host; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 115: request 1: 16.00 MB in 6496 ms (2.5 MB/s), first byte after 6.0 ms, 3321 reads, longest wait for one 165 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 4.8 ms, TLS 0.0 ms)
+[nettest] payload thread 115: request 2: 16.00 MB in 5572 ms (2.9 MB/s), first byte after 40.4 ms, 3309 reads, longest wait for one 144 ms, HTTP/1.1 on a kept connection
+[nettest] payload thread 115: end: 2 requests (0 failed), 32.0 MB in 12.07 s: 2.7 MB/s, 0.2 requests/s; 0 HTTP/2; 6630 reads (4.9 KB each), longest wait for a read 165 ms
+[nettest] payload thread 115: end: per request: median 6496.0 ms, 95% 6496.0 ms, longest 6496.0 ms; first byte: median 40.4 ms, 95% 40.4 ms
+[nettest] payload thread 115: end: 1 new connections: DNS median 0.1 ms (longest 0.1), TCP median 4.8 ms (longest 4.8), TLS first 0.0 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] payload thread 115: end: CPU: this thread 0.296 s (9.27 ms per MB, 148.24 ms per request), process 0.301 s; context switches 4727 voluntary, 1119 involuntary
+[nettest] payload thread 115: end: loop probe (every 10 ms, priority 10): 1163 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=payload mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 116: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 116: request 1: 16.00 MB in 14091 ms (1.1 MB/s), first byte after 59.4 ms, 2048 reads, longest wait for one 188 ms, HTTP/1.1 on a new connection (DNS 0.2 ms, TCP 178.2 ms, TLS 189.1 ms)
+[nettest] payload thread 116: request 2: 16.00 MB in 13128 ms (1.2 MB/s), first byte after 143.4 ms, 2048 reads, longest wait for one 398 ms, HTTP/1.1 on a kept connection
+[nettest] payload thread 116: end: 2 requests (0 failed), 32.0 MB in 27.22 s: 1.2 MB/s, 0.1 requests/s; 0 HTTP/2; 4096 reads (8.0 KB each), longest wait for a read 398 ms
+[nettest] payload thread 116: end: per request: median 14091.5 ms, 95% 14091.5 ms, longest 14091.5 ms; first byte: median 143.4 ms, 95% 143.4 ms
+[nettest] payload thread 116: end: 1 new connections: DNS median 0.2 ms (longest 0.2), TCP median 178.2 ms (longest 178.2), TLS first 189.1 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] payload thread 116: end: CPU: this thread 0.534 s (16.70 ms per MB, 267.21 ms per request), process 0.547 s; context switches 7427 voluntary, 1759 involuntary
+[nettest] payload thread 116: end: loop probe (every 10 ms, priority 10): 2632 ticks, 0 of them 20 ms or more late, the latest by 3 ms
+(ended)
+== proc=payload mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1 read=64
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 117: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 64 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 117: request 1: 16.00 MB in 6967 ms (2.3 MB/s), first byte after 5.7 ms, 1024 reads, longest wait for one 174 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 51.5 ms, TLS 18.8 ms)
+[nettest] payload thread 117: request 2: 16.00 MB in 11888 ms (1.3 MB/s), first byte after 30.9 ms, 1024 reads, longest wait for one 283 ms, HTTP/1.1 on a kept connection
+[nettest] payload thread 117: end: 2 requests (0 failed), 32.0 MB in 18.86 s: 1.7 MB/s, 0.1 requests/s; 0 HTTP/2; 2048 reads (16.0 KB each), longest wait for a read 283 ms
+[nettest] payload thread 117: end: per request: median 11888.3 ms, 95% 11888.3 ms, longest 11888.3 ms; first byte: median 30.9 ms, 95% 30.9 ms
+[nettest] payload thread 117: end: 1 new connections: DNS median 0.1 ms (longest 0.1), TCP median 51.5 ms (longest 51.5), TLS first 18.8 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] payload thread 117: end: CPU: this thread 0.449 s (14.03 ms per MB, 224.52 ms per request), process 0.459 s; context switches 6126 voluntary, 1491 involuntary
+[nettest] payload thread 117: end: loop probe (every 10 ms, priority 10): 1817 ticks, 0 of them 20 ms or more late, the latest by 8 ms
+(ended)
+== proc=payload mode=many url=https://<mac>:8783/small/2048 count=500 parallel=6 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 118: start: mode=many, 500 requests of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 118: start: 6 in flight at once
+[nettest] payload thread 118: end: 500 requests (0 failed), 1.0 MB in 1.04 s: 0.9 MB/s, 482.5 requests/s; 0 HTTP/2; 500 reads (2.0 KB each), longest wait for a read 6 ms
+[nettest] payload thread 118: end: per request: median 10.3 ms, 95% 25.5 ms, longest 242.9 ms; first byte: median 9.3 ms, 95% 14.2 ms
+[nettest] payload thread 118: end: 6 new connections: DNS median 0.1 ms (longest 0.1), TCP median 6.9 ms (longest 9.3), TLS first 15.6 ms, the 5 after it median 11.1 ms (longest 13.5)
+[nettest] payload thread 118: end: CPU: this thread 0.140 s (0.00 ms per MB, 0.28 ms per request), process 0.147 s; context switches 331 voluntary, 378 involuntary
+[nettest] payload thread 118: end: loop probe (every 10 ms, priority 10): 98 ticks, 0 of them 20 ms or more late, the latest by 5 ms
+(ended)
+== proc=payload mode=conn url=https://<mac>:8783/small/2048 count=20 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 119: start: mode=conn, 20 requests one after another of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 119: request 1: 0.00 MB in 31 ms (0.1 MB/s), first byte after 4.3 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 7.8 ms, TLS 17.1 ms)
+[nettest] payload thread 119: request 2: 0.00 MB in 19 ms (0.1 MB/s), first byte after 5.5 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 5.0 ms, TLS 7.1 ms)
+[nettest] payload thread 119: request 3: 0.00 MB in 22 ms (0.1 MB/s), first byte after 6.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 5.0 ms, TLS 9.6 ms)
+[nettest] payload thread 119: request 4: 0.00 MB in 24 ms (0.1 MB/s), first byte after 7.5 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 7.1 ms, TLS 9.0 ms)
+[nettest] payload thread 119: request 5: 0.00 MB in 25 ms (0.1 MB/s), first byte after 5.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.1 ms, TLS 11.1 ms)
+[nettest] payload thread 119: request 6: 0.00 MB in 23 ms (0.1 MB/s), first byte after 5.3 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 6.8 ms, TLS 10.6 ms)
+[nettest] payload thread 119: request 7: 0.00 MB in 24 ms (0.1 MB/s), first byte after 5.8 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.7 ms, TLS 9.2 ms)
+[nettest] payload thread 119: request 8: 0.00 MB in 23 ms (0.1 MB/s), first byte after 7.1 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 9.0 ms, TLS 6.9 ms)
+[nettest] payload thread 119: request 9: 0.00 MB in 25 ms (0.1 MB/s), first byte after 6.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 7.9 ms, TLS 10.3 ms)
+[nettest] payload thread 119: request 10: 0.00 MB in 22 ms (0.1 MB/s), first byte after 6.9 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 6.8 ms, TLS 7.8 ms)
+[nettest] payload thread 119: request 11: 0.00 MB in 24 ms (0.1 MB/s), first byte after 7.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.3 ms, TLS 7.8 ms)
+[nettest] payload thread 119: request 12: 0.00 MB in 25 ms (0.1 MB/s), first byte after 5.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 11.2 ms, TLS 7.8 ms)
+[nettest] payload thread 119: request 13: 0.00 MB in 23 ms (0.1 MB/s), first byte after 7.4 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.5 ms, TLS 6.4 ms)
+[nettest] payload thread 119: request 14: 0.00 MB in 21 ms (0.1 MB/s), first byte after 5.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.0 ms, TLS 7.1 ms)
+[nettest] payload thread 119: request 15: 0.00 MB in 23 ms (0.1 MB/s), first byte after 6.5 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 7.2 ms, TLS 7.4 ms)
+[nettest] payload thread 119: request 16: 0.00 MB in 23 ms (0.1 MB/s), first byte after 6.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 6.8 ms, TLS 8.9 ms)
+[nettest] payload thread 119: request 17: 0.00 MB in 26 ms (0.1 MB/s), first byte after 8.8 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 10.5 ms, TLS 6.3 ms)
+[nettest] payload thread 119: request 18: 0.00 MB in 25 ms (0.1 MB/s), first byte after 7.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 10.1 ms, TLS 6.7 ms)
+[nettest] payload thread 119: request 19: 0.00 MB in 24 ms (0.1 MB/s), first byte after 7.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.2 ms, TLS 8.6 ms)
+[nettest] payload thread 119: request 20: 0.00 MB in 26 ms (0.1 MB/s), first byte after 7.3 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 7.5 ms, TLS 9.7 ms)
+[nettest] payload thread 119: end: 20 requests (0 failed), 0.0 MB in 0.48 s: 0.1 MB/s, 41.7 requests/s; 0 HTTP/2; 20 reads (2.0 KB each), longest wait for a read 1 ms
+[nettest] payload thread 119: end: per request: median 24.2 ms, 95% 26.0 ms, longest 30.8 ms; first byte: median 6.7 ms, 95% 7.7 ms
+[nettest] payload thread 119: end: 20 new connections: DNS median 0.1 ms (longest 0.1), TCP median 8.0 ms (longest 11.2), TLS first 17.1 ms, the 19 after it median 7.8 ms (longest 11.1)
+[nettest] payload thread 119: end: CPU: this thread 0.042 s (0.00 ms per MB, 2.12 ms per request), process 0.061 s; context switches 140 voluntary, 107 involuntary
+[nettest] payload thread 119: end: loop probe (every 10 ms, priority 10): 44 ticks, 0 of them 20 ms or more late, the latest by 6 ms
+(ended)
+== proc=title thread=new mode=bulk url=http://<mac>:8782/bulk/16 count=2
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=bulk, 2 requests one after another of http://<mac>:8782/bulk/16; 8 KB per read, priority 10, 6 connections per host; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: request 1: 16.00 MB in 5765 ms (2.8 MB/s), first byte after 6.0 ms, 3365 reads, longest wait for one 159 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 9.0 ms, TLS 0.0 ms)
+[nettest] title thread 109: request 2: 16.00 MB in 7754 ms (2.1 MB/s), first byte after 87.2 ms, 3513 reads, longest wait for one 385 ms, HTTP/1.1 on a kept connection
+[nettest] title thread 109: end: 2 requests (0 failed), 32.0 MB in 13.52 s: 2.4 MB/s, 0.1 requests/s; 0 HTTP/2; 6878 reads (4.8 KB each), longest wait for a read 385 ms
+[nettest] title thread 109: end: per request: median 7754.4 ms, 95% 7754.4 ms, longest 7754.4 ms; first byte: median 87.2 ms, 95% 87.2 ms
+[nettest] title thread 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 9.0 ms (longest 9.0), TLS first 0.0 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title thread 109: end: CPU: this thread 0.232 s (7.25 ms per MB, 115.94 ms per request), process 0.271 s; context switches 4917 voluntary, 146 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 1304 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=new mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: request 1: 16.00 MB in 8570 ms (1.9 MB/s), first byte after 21.6 ms, 2048 reads, longest wait for one 373 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 24.9 ms, TLS 26.1 ms)
+[nettest] title thread 109: request 2: 16.00 MB in 12590 ms (1.3 MB/s), first byte after 178.0 ms, 2048 reads, longest wait for one 353 ms, HTTP/1.1 on a kept connection
+[nettest] title thread 109: end: 2 requests (0 failed), 32.0 MB in 21.16 s: 1.5 MB/s, 0.1 requests/s; 0 HTTP/2; 4096 reads (8.0 KB each), longest wait for a read 373 ms
+[nettest] title thread 109: end: per request: median 12590.1 ms, 95% 12590.1 ms, longest 12590.1 ms; first byte: median 178.0 ms, 95% 178.0 ms
+[nettest] title thread 109: end: 1 new connections: DNS median 0.1 ms (longest 0.1), TCP median 24.9 ms (longest 24.9), TLS first 26.1 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title thread 109: end: CPU: this thread 0.337 s (10.53 ms per MB, 168.42 ms per request), process 0.393 s; context switches 6603 voluntary, 222 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 2039 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=new mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1 read=64
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 64 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: request 1: 16.00 MB in 3957 ms (4.0 MB/s), first byte after 9.4 ms, 1024 reads, longest wait for one 375 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 11.6 ms, TLS 15.0 ms)
+[nettest] title thread 109: request 2: 16.00 MB in 7070 ms (2.3 MB/s), first byte after 21.8 ms, 1024 reads, longest wait for one 504 ms, HTTP/1.1 on a kept connection
+[nettest] title thread 109: end: 2 requests (0 failed), 32.0 MB in 11.03 s: 2.9 MB/s, 0.2 requests/s; 0 HTTP/2; 2048 reads (16.0 KB each), longest wait for a read 504 ms
+[nettest] title thread 109: end: per request: median 7070.5 ms, 95% 7070.5 ms, longest 7070.5 ms; first byte: median 21.8 ms, 95% 21.8 ms
+[nettest] title thread 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 11.6 ms (longest 11.6), TLS first 15.0 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title thread 109: end: CPU: this thread 0.240 s (7.50 ms per MB, 119.98 ms per request), process 0.270 s; context switches 4092 voluntary, 161 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 1066 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=new mode=many url=https://<mac>:8783/small/2048 count=500 parallel=6 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=many, 500 requests of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: start: 6 in flight at once
+[nettest] title thread 109: end: 500 requests (0 failed), 1.0 MB in 1.21 s: 0.8 MB/s, 414.5 requests/s; 0 HTTP/2; 500 reads (2.0 KB each), longest wait for a read 22 ms
+[nettest] title thread 109: end: per request: median 10.4 ms, 95% 19.8 ms, longest 165.4 ms; first byte: median 9.2 ms, 95% 15.2 ms
+[nettest] title thread 109: end: 6 new connections: DNS median 0.0 ms (longest 0.0), TCP median 19.2 ms (longest 39.4), TLS first 24.0 ms, the 5 after it median 24.3 ms (longest 33.5)
+[nettest] title thread 109: end: CPU: this thread 0.099 s (0.00 ms per MB, 0.20 ms per request), process 0.108 s; context switches 428 voluntary, 51 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 115 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=new mode=conn url=https://<mac>:8783/small/2048 count=20 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=conn, 20 requests one after another of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: request 1: 0.00 MB in 29 ms (0.1 MB/s), first byte after 7.6 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.6 ms, TLS 12.4 ms)
+[nettest] title thread 109: request 2: 0.00 MB in 27 ms (0.1 MB/s), first byte after 7.2 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 12.0 ms, TLS 7.3 ms)
+[nettest] title thread 109: request 3: 0.00 MB in 20 ms (0.1 MB/s), first byte after 5.9 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.1 ms, TLS 7.1 ms)
+[nettest] title thread 109: request 4: 0.00 MB in 20 ms (0.1 MB/s), first byte after 5.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.8 ms, TLS 8.3 ms)
+[nettest] title thread 109: request 5: 0.00 MB in 20 ms (0.1 MB/s), first byte after 4.9 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.0 ms, TLS 6.5 ms)
+[nettest] title thread 109: request 6: 0.00 MB in 23 ms (0.1 MB/s), first byte after 9.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.4 ms, TLS 6.7 ms)
+[nettest] title thread 109: request 7: 0.00 MB in 24 ms (0.1 MB/s), first byte after 9.1 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.5 ms, TLS 8.5 ms)
+[nettest] title thread 109: request 8: 0.00 MB in 28 ms (0.1 MB/s), first byte after 8.3 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 13.2 ms, TLS 6.2 ms)
+[nettest] title thread 109: request 9: 0.00 MB in 22 ms (0.1 MB/s), first byte after 8.9 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.3 ms, TLS 6.6 ms)
+[nettest] title thread 109: request 10: 0.00 MB in 19 ms (0.1 MB/s), first byte after 6.6 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.3 ms, TLS 6.2 ms)
+[nettest] title thread 109: request 11: 0.00 MB in 21 ms (0.1 MB/s), first byte after 6.6 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.1 ms, TLS 7.6 ms)
+[nettest] title thread 109: request 12: 0.00 MB in 21 ms (0.1 MB/s), first byte after 6.1 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.3 ms, TLS 7.0 ms)
+[nettest] title thread 109: request 13: 0.00 MB in 23 ms (0.1 MB/s), first byte after 6.6 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.2 ms, TLS 8.2 ms)
+[nettest] title thread 109: request 14: 0.00 MB in 25 ms (0.1 MB/s), first byte after 11.6 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.7 ms, TLS 6.8 ms)
+[nettest] title thread 109: request 15: 0.00 MB in 20 ms (0.1 MB/s), first byte after 5.8 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.7 ms, TLS 7.8 ms)
+[nettest] title thread 109: request 16: 0.00 MB in 21 ms (0.1 MB/s), first byte after 5.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.6 ms, TLS 6.1 ms)
+[nettest] title thread 109: request 17: 0.00 MB in 20 ms (0.1 MB/s), first byte after 6.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.3 ms, TLS 6.7 ms)
+[nettest] title thread 109: request 18: 0.00 MB in 20 ms (0.1 MB/s), first byte after 6.1 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.3 ms, TLS 7.3 ms)
+[nettest] title thread 109: request 19: 0.00 MB in 21 ms (0.1 MB/s), first byte after 5.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 9.6 ms, TLS 6.6 ms)
+[nettest] title thread 109: request 20: 0.00 MB in 22 ms (0.1 MB/s), first byte after 7.1 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.8 ms, TLS 8.8 ms)
+[nettest] title thread 109: end: 20 requests (0 failed), 0.0 MB in 0.45 s: 0.1 MB/s, 44.8 requests/s; 0 HTTP/2; 20 reads (2.0 KB each), longest wait for a read 1 ms
+[nettest] title thread 109: end: per request: median 21.5 ms, 95% 28.0 ms, longest 28.9 ms; first byte: median 6.6 ms, 95% 9.4 ms
+[nettest] title thread 109: end: 20 new connections: DNS median 0.0 ms (longest 0.0), TCP median 6.7 ms (longest 13.2), TLS first 12.4 ms, the 19 after it median 7.0 ms (longest 8.8)
+[nettest] title thread 109: end: CPU: this thread 0.022 s (0.00 ms per MB, 1.12 ms per request), process 0.039 s; context switches 134 voluntary, 9 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 42 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=bulk url=http://<mac>:8782/bulk/16 count=2
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=bulk, 2 requests one after another of http://<mac>:8782/bulk/16; 8 KB per read, priority 10, 6 connections per host; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: request 1: 16.00 MB in 9479 ms (1.7 MB/s), first byte after 5.6 ms, 3804 reads, longest wait for one 137 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.7 ms, TLS 0.0 ms)
+[nettest] title main 109: request 2: 16.00 MB in 11777 ms (1.4 MB/s), first byte after 47.8 ms, 4051 reads, longest wait for one 155 ms, HTTP/1.1 on a kept connection
+[nettest] title main 109: end: 2 requests (0 failed), 32.0 MB in 21.26 s: 1.5 MB/s, 0.1 requests/s; 0 HTTP/2; 7855 reads (4.2 KB each), longest wait for a read 155 ms
+[nettest] title main 109: end: per request: median 11776.6 ms, 95% 11776.6 ms, longest 11776.6 ms; first byte: median 47.8 ms, 95% 47.8 ms
+[nettest] title main 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 5.7 ms (longest 5.7), TLS first 0.0 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title main 109: end: CPU: this thread 0.384 s (12.01 ms per MB, 192.18 ms per request; includes the loop's other work), process 0.402 s; context switches 9428 voluntary, 237 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 2033 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 8 KB per read, priority 10, 6 connections per host, any certificate; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: request 1: 16.00 MB in 6428 ms (2.5 MB/s), first byte after 5.5 ms, 2048 reads, longest wait for one 567 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 13.5 ms, TLS 19.2 ms)
+[nettest] title main 109: request 2: 16.00 MB in 7740 ms (2.1 MB/s), first byte after 29.0 ms, 2048 reads, longest wait for one 218 ms, HTTP/1.1 on a kept connection
+[nettest] title main 109: end: 2 requests (0 failed), 32.0 MB in 14.17 s: 2.3 MB/s, 0.1 requests/s; 0 HTTP/2; 4096 reads (8.0 KB each), longest wait for a read 567 ms
+[nettest] title main 109: end: per request: median 7739.7 ms, 95% 7739.7 ms, longest 7739.7 ms; first byte: median 29.0 ms, 95% 29.0 ms
+[nettest] title main 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 13.5 ms (longest 13.5), TLS first 19.2 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title main 109: end: CPU: this thread 0.342 s (10.68 ms per MB, 170.94 ms per request; includes the loop's other work), process 0.355 s; context switches 6636 voluntary, 226 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 1360 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1 read=64
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 64 KB per read, priority 10, 6 connections per host, any certificate; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: request 1: 16.00 MB in 6988 ms (2.3 MB/s), first byte after 10.3 ms, 1024 reads, longest wait for one 435 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.1 ms, TLS 9.6 ms)
+[nettest] title main 109: request 2: 16.00 MB in 13944 ms (1.1 MB/s), first byte after 15.7 ms, 1024 reads, longest wait for one 1184 ms, HTTP/1.1 on a kept connection
+[nettest] title main 109: end: 2 requests (0 failed), 32.0 MB in 20.93 s: 1.5 MB/s, 0.1 requests/s; 0 HTTP/2; 2048 reads (16.0 KB each), longest wait for a read 1184 ms
+[nettest] title main 109: end: per request: median 13944.4 ms, 95% 13944.4 ms, longest 13944.4 ms; first byte: median 15.7 ms, 95% 15.7 ms
+[nettest] title main 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 6.1 ms (longest 6.1), TLS first 9.6 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title main 109: end: CPU: this thread 0.414 s (12.92 ms per MB, 206.80 ms per request; includes the loop's other work), process 0.432 s; context switches 9212 voluntary, 234 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 2007 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=many url=https://<mac>:8783/small/2048 count=500 parallel=6 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=many, 500 requests of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: start: 6 in flight at once
+[nettest] title main 109: end: 500 requests (0 failed), 1.0 MB in 2.60 s: 0.4 MB/s, 192.5 requests/s; 0 HTTP/2; 500 reads (2.0 KB each), longest wait for a read 31 ms
+[nettest] title main 109: end: per request: median 13.5 ms, 95% 89.3 ms, longest 526.4 ms; first byte: median 12.6 ms, 95% 68.4 ms
+[nettest] title main 109: end: 6 new connections: DNS median 0.0 ms (longest 0.0), TCP median 21.1 ms (longest 40.7), TLS first 18.2 ms, the 5 after it median 30.5 ms (longest 129.3)
+[nettest] title main 109: end: CPU: this thread 0.111 s (0.00 ms per MB, 0.22 ms per request; includes the loop's other work), process 0.118 s; context switches 859 voluntary, 45 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 250 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=conn url=https://<mac>:8783/small/2048 count=20 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=conn, 20 requests one after another of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: request 1: 0.00 MB in 79 ms (0.0 MB/s), first byte after 56.3 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.9 ms, TLS 14.9 ms)
+[nettest] title main 109: request 2: 0.00 MB in 115 ms (0.0 MB/s), first byte after 30.1 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 50.3 ms, TLS 34.5 ms)
+[nettest] title main 109: request 3: 0.00 MB in 75 ms (0.0 MB/s), first byte after 20.6 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 25.2 ms, TLS 29.2 ms)
+[nettest] title main 109: request 4: 0.00 MB in 62 ms (0.0 MB/s), first byte after 15.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 24.6 ms, TLS 21.4 ms)
+[nettest] title main 109: request 5: 0.00 MB in 52 ms (0.0 MB/s), first byte after 15.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 15.5 ms, TLS 21.3 ms)
+[nettest] title main 109: request 6: 0.00 MB in 42 ms (0.0 MB/s), first byte after 15.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 11.9 ms, TLS 15.0 ms)
+[nettest] title main 109: request 7: 0.00 MB in 173 ms (0.0 MB/s), first byte after 16.2 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 147.8 ms, TLS 8.8 ms)
+[nettest] title main 109: request 8: 0.00 MB in 29 ms (0.1 MB/s), first byte after 7.6 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 12.6 ms, TLS 8.7 ms)
+[nettest] title main 109: request 9: 0.00 MB in 56 ms (0.0 MB/s), first byte after 13.3 ms, 1 reads, longest wait for one 2 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 19.9 ms, TLS 20.8 ms)
+[nettest] title main 109: request 10: 0.00 MB in 107 ms (0.0 MB/s), first byte after 61.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 24.6 ms, TLS 20.6 ms)
+[nettest] title main 109: request 11: 0.00 MB in 198 ms (0.0 MB/s), first byte after 20.8 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 162.3 ms, TLS 14.1 ms)
+[nettest] title main 109: request 12: 0.00 MB in 27 ms (0.1 MB/s), first byte after 8.1 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 10.1 ms, TLS 8.6 ms)
+[nettest] title main 109: request 13: 0.00 MB in 49 ms (0.0 MB/s), first byte after 23.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.9 ms, TLS 17.8 ms)
+[nettest] title main 109: request 14: 0.00 MB in 39 ms (0.1 MB/s), first byte after 7.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.1 ms, TLS 22.5 ms)
+[nettest] title main 109: request 15: 0.00 MB in 92 ms (0.0 MB/s), first byte after 15.1 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 57.0 ms, TLS 19.8 ms)
+[nettest] title main 109: request 16: 0.00 MB in 39 ms (0.0 MB/s), first byte after 6.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 17.4 ms, TLS 14.7 ms)
+[nettest] title main 109: request 17: 0.00 MB in 36 ms (0.1 MB/s), first byte after 13.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.9 ms, TLS 13.9 ms)
+[nettest] title main 109: request 18: 0.00 MB in 47 ms (0.0 MB/s), first byte after 15.2 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 9.4 ms, TLS 22.5 ms)
+[nettest] title main 109: request 19: 0.00 MB in 63 ms (0.0 MB/s), first byte after 15.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 27.6 ms, TLS 20.1 ms)
+[nettest] title main 109: request 20: 0.00 MB in 51 ms (0.0 MB/s), first byte after 17.7 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 16.8 ms, TLS 15.6 ms)
+[nettest] title main 109: end: 20 requests (0 failed), 0.0 MB in 1.43 s: 0.0 MB/s, 14.0 requests/s; 0 HTTP/2; 20 reads (2.0 KB each), longest wait for a read 2 ms
+[nettest] title main 109: end: per request: median 55.8 ms, 95% 173.2 ms, longest 198.1 ms; first byte: median 15.4 ms, 95% 56.3 ms
+[nettest] title main 109: end: 20 new connections: DNS median 0.0 ms (longest 0.0), TCP median 17.4 ms (longest 162.3), TLS first 14.9 ms, the 19 after it median 19.8 ms (longest 34.5)
+[nettest] title main 109: end: CPU: this thread 0.027 s (0.00 ms per MB, 1.36 ms per request; includes the loop's other work), process 0.044 s; context switches 380 voluntary, 15 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 138 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+==== round 2 of 2
+== proc=payload mode=bulk url=http://<mac>:8782/bulk/16 count=2
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 120: start: mode=bulk, 2 requests one after another of http://<mac>:8782/bulk/16; 8 KB per read, priority 10, 6 connections per host; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 120: request 1: 16.00 MB in 5283 ms (3.0 MB/s), first byte after 11.8 ms, 3075 reads, longest wait for one 226 ms, HTTP/1.1 on a new connection (DNS 0.2 ms, TCP 72.6 ms, TLS 0.0 ms)
+[nettest] payload thread 120: request 2: 16.00 MB in 9906 ms (1.6 MB/s), first byte after 31.6 ms, 3452 reads, longest wait for one 407 ms, HTTP/1.1 on a kept connection
+[nettest] payload thread 120: end: 2 requests (0 failed), 32.0 MB in 15.19 s: 2.1 MB/s, 0.1 requests/s; 0 HTTP/2; 6527 reads (5.0 KB each), longest wait for a read 407 ms
+[nettest] payload thread 120: end: per request: median 9906.3 ms, 95% 9906.3 ms, longest 9906.3 ms; first byte: median 31.6 ms, 95% 31.6 ms
+[nettest] payload thread 120: end: 1 new connections: DNS median 0.2 ms (longest 0.2), TCP median 72.6 ms (longest 72.6), TLS first 0.0 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] payload thread 120: end: CPU: this thread 0.304 s (9.51 ms per MB, 152.18 ms per request), process 0.310 s; context switches 4956 voluntary, 997 involuntary
+[nettest] payload thread 120: end: loop probe (every 10 ms, priority 10): 1468 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=payload mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 121: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 121: request 1: 16.00 MB in 10056 ms (1.6 MB/s), first byte after 5.0 ms, 2048 reads, longest wait for one 296 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 7.5 ms, TLS 16.7 ms)
+[nettest] payload thread 121: request 2: 16.00 MB in 7511 ms (2.1 MB/s), first byte after 19.8 ms, 2048 reads, longest wait for one 245 ms, HTTP/1.1 on a kept connection
+[nettest] payload thread 121: end: 2 requests (0 failed), 32.0 MB in 17.57 s: 1.8 MB/s, 0.1 requests/s; 0 HTTP/2; 4096 reads (8.0 KB each), longest wait for a read 296 ms
+[nettest] payload thread 121: end: per request: median 10055.6 ms, 95% 10055.6 ms, longest 10055.6 ms; first byte: median 19.8 ms, 95% 19.8 ms
+[nettest] payload thread 121: end: 1 new connections: DNS median 0.1 ms (longest 0.1), TCP median 7.5 ms (longest 7.5), TLS first 16.7 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] payload thread 121: end: CPU: this thread 0.445 s (13.90 ms per MB, 222.38 ms per request), process 0.454 s; context switches 5799 voluntary, 1398 involuntary
+[nettest] payload thread 121: end: loop probe (every 10 ms, priority 10): 1694 ticks, 0 of them 20 ms or more late, the latest by 4 ms
+(ended)
+== proc=payload mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1 read=64
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 122: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 64 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 122: request 1: 16.00 MB in 13193 ms (1.2 MB/s), first byte after 101.4 ms, 1024 reads, longest wait for one 210 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 18.4 ms, TLS 117.7 ms)
+[nettest] payload thread 122: request 2: 16.00 MB in 11131 ms (1.4 MB/s), first byte after 55.1 ms, 1024 reads, longest wait for one 132 ms, HTTP/1.1 on a kept connection
+[nettest] payload thread 122: end: 2 requests (0 failed), 32.0 MB in 24.32 s: 1.3 MB/s, 0.1 requests/s; 0 HTTP/2; 2048 reads (16.0 KB each), longest wait for a read 210 ms
+[nettest] payload thread 122: end: per request: median 13192.7 ms, 95% 13192.7 ms, longest 13192.7 ms; first byte: median 101.4 ms, 95% 101.4 ms
+[nettest] payload thread 122: end: 1 new connections: DNS median 0.1 ms (longest 0.1), TCP median 18.4 ms (longest 18.4), TLS first 117.7 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] payload thread 122: end: CPU: this thread 0.585 s (18.28 ms per MB, 292.52 ms per request), process 0.597 s; context switches 8057 voluntary, 2013 involuntary
+[nettest] payload thread 122: end: loop probe (every 10 ms, priority 10): 2334 ticks, 0 of them 20 ms or more late, the latest by 4 ms
+(ended)
+== proc=payload mode=many url=https://<mac>:8783/small/2048 count=500 parallel=6 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 123: start: mode=many, 500 requests of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 123: start: 6 in flight at once
+[nettest] payload thread 123: end: 500 requests (0 failed), 1.0 MB in 2.30 s: 0.4 MB/s, 217.0 requests/s; 0 HTTP/2; 500 reads (2.0 KB each), longest wait for a read 32 ms
+[nettest] payload thread 123: end: per request: median 16.9 ms, 95% 57.2 ms, longest 404.6 ms; first byte: median 16.0 ms, 95% 46.0 ms
+[nettest] payload thread 123: end: 6 new connections: DNS median 0.1 ms (longest 0.1), TCP median 23.6 ms (longest 201.0), TLS first 77.5 ms, the 5 after it median 13.3 ms (longest 21.1)
+[nettest] payload thread 123: end: CPU: this thread 0.156 s (0.00 ms per MB, 0.31 ms per request), process 0.164 s; context switches 541 voluntary, 456 involuntary
+[nettest] payload thread 123: end: loop probe (every 10 ms, priority 10): 221 ticks, 0 of them 20 ms or more late, the latest by 5 ms
+(ended)
+== proc=payload mode=conn url=https://<mac>:8783/small/2048 count=20 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] payload thread 124: start: mode=conn, 20 requests one after another of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] payload thread 124: request 1: 0.00 MB in 474 ms (0.0 MB/s), first byte after 99.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 24.6 ms, TLS 348.6 ms)
+[nettest] payload thread 124: request 2: 0.00 MB in 40 ms (0.0 MB/s), first byte after 7.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 17.3 ms, TLS 14.7 ms)
+[nettest] payload thread 124: request 3: 0.00 MB in 65 ms (0.0 MB/s), first byte after 8.2 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 7.6 ms, TLS 49.0 ms)
+[nettest] payload thread 124: request 4: 0.00 MB in 25 ms (0.1 MB/s), first byte after 6.3 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 10.3 ms, TLS 7.7 ms)
+[nettest] payload thread 124: request 5: 0.00 MB in 25 ms (0.1 MB/s), first byte after 7.6 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.1 ms, TLS 8.5 ms)
+[nettest] payload thread 124: request 6: 0.00 MB in 24 ms (0.1 MB/s), first byte after 7.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.1 ms, TLS 9.0 ms)
+[nettest] payload thread 124: request 7: 0.00 MB in 26 ms (0.1 MB/s), first byte after 8.6 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.9 ms, TLS 7.6 ms)
+[nettest] payload thread 124: request 8: 0.00 MB in 34 ms (0.1 MB/s), first byte after 9.7 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 9.7 ms, TLS 13.4 ms)
+[nettest] payload thread 124: request 9: 0.00 MB in 24 ms (0.1 MB/s), first byte after 7.0 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 5.9 ms, TLS 10.4 ms)
+[nettest] payload thread 124: request 10: 0.00 MB in 33 ms (0.1 MB/s), first byte after 8.4 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 9.1 ms, TLS 15.1 ms)
+[nettest] payload thread 124: request 11: 0.00 MB in 81 ms (0.0 MB/s), first byte after 60.9 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 6.0 ms, TLS 12.9 ms)
+[nettest] payload thread 124: request 12: 0.00 MB in 31 ms (0.1 MB/s), first byte after 6.2 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 15.1 ms, TLS 9.5 ms)
+[nettest] payload thread 124: request 13: 0.00 MB in 25 ms (0.1 MB/s), first byte after 7.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.6 ms, TLS 8.3 ms)
+[nettest] payload thread 124: request 14: 0.00 MB in 25 ms (0.1 MB/s), first byte after 8.1 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.2 ms, TLS 8.1 ms)
+[nettest] payload thread 124: request 15: 0.00 MB in 25 ms (0.1 MB/s), first byte after 8.0 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 7.2 ms, TLS 8.4 ms)
+[nettest] payload thread 124: request 16: 0.00 MB in 36 ms (0.1 MB/s), first byte after 15.8 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.2 ms, TCP 6.9 ms, TLS 11.8 ms)
+[nettest] payload thread 124: request 17: 0.00 MB in 29 ms (0.1 MB/s), first byte after 8.3 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 12.0 ms, TLS 8.2 ms)
+[nettest] payload thread 124: request 18: 0.00 MB in 33 ms (0.1 MB/s), first byte after 7.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 16.6 ms, TLS 9.5 ms)
+[nettest] payload thread 124: request 19: 0.00 MB in 283 ms (0.0 MB/s), first byte after 156.9 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 16.3 ms, TLS 109.2 ms)
+[nettest] payload thread 124: request 20: 0.00 MB in 29 ms (0.1 MB/s), first byte after 7.8 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 12.8 ms, TLS 7.5 ms)
+[nettest] payload thread 124: end: 20 requests (0 failed), 0.0 MB in 1.37 s: 0.0 MB/s, 14.6 requests/s; 0 HTTP/2; 20 reads (2.0 KB each), longest wait for a read 1 ms
+[nettest] payload thread 124: end: per request: median 31.1 ms, 95% 282.7 ms, longest 473.9 ms; first byte: median 8.1 ms, 95% 99.7 ms
+[nettest] payload thread 124: end: 20 new connections: DNS median 0.1 ms (longest 0.2), TCP median 9.1 ms (longest 24.6), TLS first 348.6 ms, the 19 after it median 9.5 ms (longest 109.2)
+[nettest] payload thread 124: end: CPU: this thread 0.044 s (0.00 ms per MB, 2.20 ms per request), process 0.063 s; context switches 232 voluntary, 128 involuntary
+[nettest] payload thread 124: end: loop probe (every 10 ms, priority 10): 132 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=new mode=bulk url=http://<mac>:8782/bulk/16 count=2
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=bulk, 2 requests one after another of http://<mac>:8782/bulk/16; 8 KB per read, priority 10, 6 connections per host; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: request 1: 16.00 MB in 10858 ms (1.5 MB/s), first byte after 10.7 ms, 4276 reads, longest wait for one 152 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 13.8 ms, TLS 0.0 ms)
+[nettest] title thread 109: request 2: 16.00 MB in 11766 ms (1.4 MB/s), first byte after 68.1 ms, 4261 reads, longest wait for one 135 ms, HTTP/1.1 on a kept connection
+[nettest] title thread 109: end: 2 requests (0 failed), 32.0 MB in 22.62 s: 1.4 MB/s, 0.1 requests/s; 0 HTTP/2; 8537 reads (3.8 KB each), longest wait for a read 152 ms
+[nettest] title thread 109: end: per request: median 11765.6 ms, 95% 11765.6 ms, longest 11765.6 ms; first byte: median 68.1 ms, 95% 68.1 ms
+[nettest] title thread 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 13.8 ms (longest 13.8), TLS first 0.0 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title thread 109: end: CPU: this thread 0.350 s (10.93 ms per MB, 174.96 ms per request), process 0.409 s; context switches 8054 voluntary, 226 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 2170 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=new mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: request 1: 16.00 MB in 7448 ms (2.1 MB/s), first byte after 25.0 ms, 2048 reads, longest wait for one 443 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 27.3 ms, TLS 24.6 ms)
+[nettest] title thread 109: request 2: 16.00 MB in 10612 ms (1.5 MB/s), first byte after 65.4 ms, 2048 reads, longest wait for one 314 ms, HTTP/1.1 on a kept connection
+[nettest] title thread 109: end: 2 requests (0 failed), 32.0 MB in 18.06 s: 1.8 MB/s, 0.1 requests/s; 0 HTTP/2; 4096 reads (8.0 KB each), longest wait for a read 443 ms
+[nettest] title thread 109: end: per request: median 10611.8 ms, 95% 10611.8 ms, longest 10611.8 ms; first byte: median 65.4 ms, 95% 65.4 ms
+[nettest] title thread 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 27.3 ms (longest 27.3), TLS first 24.6 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title thread 109: end: CPU: this thread 0.332 s (10.38 ms per MB, 166.08 ms per request), process 0.381 s; context switches 6290 voluntary, 211 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 1740 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=new mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1 read=64
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 64 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: request 1: 16.00 MB in 9102 ms (1.8 MB/s), first byte after 17.4 ms, 1024 reads, longest wait for one 161 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 21.3 ms, TLS 25.6 ms)
+[nettest] title thread 109: request 2: 16.00 MB in 10017 ms (1.6 MB/s), first byte after 87.0 ms, 1024 reads, longest wait for one 136 ms, HTTP/1.1 on a kept connection
+[nettest] title thread 109: end: 2 requests (0 failed), 32.0 MB in 19.12 s: 1.7 MB/s, 0.1 requests/s; 0 HTTP/2; 2048 reads (16.0 KB each), longest wait for a read 161 ms
+[nettest] title thread 109: end: per request: median 10017.2 ms, 95% 10017.2 ms, longest 10017.2 ms; first byte: median 87.0 ms, 95% 87.0 ms
+[nettest] title thread 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 21.3 ms (longest 21.3), TLS first 25.6 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title thread 109: end: CPU: this thread 0.364 s (11.37 ms per MB, 181.98 ms per request), process 0.418 s; context switches 7132 voluntary, 214 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 1832 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=new mode=many url=https://<mac>:8783/small/2048 count=500 parallel=6 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=many, 500 requests of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: start: 6 in flight at once
+[nettest] title thread 109: end: 500 requests (0 failed), 1.0 MB in 1.47 s: 0.7 MB/s, 340.9 requests/s; 0 HTTP/2; 500 reads (2.0 KB each), longest wait for a read 6 ms
+[nettest] title thread 109: end: per request: median 9.8 ms, 95% 32.4 ms, longest 485.2 ms; first byte: median 8.9 ms, 95% 14.0 ms
+[nettest] title thread 109: end: 6 new connections: DNS median 0.0 ms (longest 0.0), TCP median 15.8 ms (longest 18.9), TLS first 17.1 ms, the 5 after it median 13.2 ms (longest 22.4)
+[nettest] title thread 109: end: CPU: this thread 0.099 s (0.00 ms per MB, 0.20 ms per request), process 0.108 s; context switches 449 voluntary, 47 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 141 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=new mode=conn url=https://<mac>:8783/small/2048 count=20 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title thread 109: start: mode=conn, 20 requests one after another of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on a thread and main context of its own; libsoup 3.8.1
+[nettest] title thread 109: request 1: 0.00 MB in 23 ms (0.1 MB/s), first byte after 6.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.4 ms, TLS 8.5 ms)
+[nettest] title thread 109: request 2: 0.00 MB in 19 ms (0.1 MB/s), first byte after 5.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.7 ms, TLS 7.7 ms)
+[nettest] title thread 109: request 3: 0.00 MB in 24 ms (0.1 MB/s), first byte after 6.8 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.7 ms, TLS 9.8 ms)
+[nettest] title thread 109: request 4: 0.00 MB in 21 ms (0.1 MB/s), first byte after 6.6 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.4 ms, TLS 7.6 ms)
+[nettest] title thread 109: request 5: 0.00 MB in 21 ms (0.1 MB/s), first byte after 7.1 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.5 ms, TLS 5.8 ms)
+[nettest] title thread 109: request 6: 0.00 MB in 23 ms (0.1 MB/s), first byte after 7.8 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.5 ms, TLS 6.2 ms)
+[nettest] title thread 109: request 7: 0.00 MB in 22 ms (0.1 MB/s), first byte after 6.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.2 ms, TLS 7.7 ms)
+[nettest] title thread 109: request 8: 0.00 MB in 26 ms (0.1 MB/s), first byte after 6.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.3 ms, TLS 10.8 ms)
+[nettest] title thread 109: request 9: 0.00 MB in 24 ms (0.1 MB/s), first byte after 6.9 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.7 ms, TLS 9.6 ms)
+[nettest] title thread 109: request 10: 0.00 MB in 20 ms (0.1 MB/s), first byte after 6.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.8 ms, TLS 8.1 ms)
+[nettest] title thread 109: request 11: 0.00 MB in 25 ms (0.1 MB/s), first byte after 8.9 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.7 ms, TLS 9.4 ms)
+[nettest] title thread 109: request 12: 0.00 MB in 20 ms (0.1 MB/s), first byte after 5.5 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.9 ms, TLS 7.2 ms)
+[nettest] title thread 109: request 13: 0.00 MB in 19 ms (0.1 MB/s), first byte after 7.2 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.1 ms, TLS 6.8 ms)
+[nettest] title thread 109: request 14: 0.00 MB in 15 ms (0.1 MB/s), first byte after 4.3 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.2 ms, TLS 5.3 ms)
+[nettest] title thread 109: request 15: 0.00 MB in 17 ms (0.1 MB/s), first byte after 5.2 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.6 ms, TLS 5.4 ms)
+[nettest] title thread 109: request 16: 0.00 MB in 22 ms (0.1 MB/s), first byte after 5.8 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.2 ms, TLS 9.8 ms)
+[nettest] title thread 109: request 17: 0.00 MB in 22 ms (0.1 MB/s), first byte after 5.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.7 ms, TLS 9.9 ms)
+[nettest] title thread 109: request 18: 0.00 MB in 21 ms (0.1 MB/s), first byte after 5.3 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.8 ms, TLS 9.5 ms)
+[nettest] title thread 109: request 19: 0.00 MB in 22 ms (0.1 MB/s), first byte after 7.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.6 ms, TLS 7.0 ms)
+[nettest] title thread 109: request 20: 0.00 MB in 21 ms (0.1 MB/s), first byte after 5.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.0 ms, TLS 8.9 ms)
+[nettest] title thread 109: end: 20 requests (0 failed), 0.0 MB in 0.43 s: 0.1 MB/s, 46.7 requests/s; 0 HTTP/2; 20 reads (2.0 KB each), longest wait for a read 1 ms
+[nettest] title thread 109: end: per request: median 21.9 ms, 95% 25.2 ms, longest 25.8 ms; first byte: median 6.0 ms, 95% 7.8 ms
+[nettest] title thread 109: end: 20 new connections: DNS median 0.0 ms (longest 0.0), TCP median 6.7 ms (longest 8.5), TLS first 8.5 ms, the 19 after it median 7.7 ms (longest 10.8)
+[nettest] title thread 109: end: CPU: this thread 0.022 s (0.00 ms per MB, 1.09 ms per request), process 0.038 s; context switches 134 voluntary, 8 involuntary
+[nettest] title thread 109: end: loop probe (every 10 ms, priority 10): 40 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=bulk url=http://<mac>:8782/bulk/16 count=2
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=bulk, 2 requests one after another of http://<mac>:8782/bulk/16; 8 KB per read, priority 10, 6 connections per host; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: request 1: 16.00 MB in 7384 ms (2.2 MB/s), first byte after 5.5 ms, 3598 reads, longest wait for one 313 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 4.0 ms, TLS 0.0 ms)
+[nettest] title main 109: request 2: 16.00 MB in 6814 ms (2.3 MB/s), first byte after 57.2 ms, 3405 reads, longest wait for one 249 ms, HTTP/1.1 on a kept connection
+[nettest] title main 109: end: 2 requests (0 failed), 32.0 MB in 14.20 s: 2.3 MB/s, 0.1 requests/s; 0 HTTP/2; 7003 reads (4.7 KB each), longest wait for a read 313 ms
+[nettest] title main 109: end: per request: median 7383.7 ms, 95% 7383.7 ms, longest 7383.7 ms; first byte: median 57.2 ms, 95% 57.2 ms
+[nettest] title main 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 4.0 ms (longest 4.0), TLS first 0.0 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title main 109: end: CPU: this thread 0.298 s (9.31 ms per MB, 148.99 ms per request; includes the loop's other work), process 0.310 s; context switches 6733 voluntary, 202 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 1361 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 8 KB per read, priority 10, 6 connections per host, any certificate; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: request 1: 16.00 MB in 6728 ms (2.4 MB/s), first byte after 17.3 ms, 2048 reads, longest wait for one 447 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 20.7 ms, TLS 20.7 ms)
+[nettest] title main 109: request 2: 16.00 MB in 10205 ms (1.6 MB/s), first byte after 56.0 ms, 2048 reads, longest wait for one 339 ms, HTTP/1.1 on a kept connection
+[nettest] title main 109: end: 2 requests (0 failed), 32.0 MB in 16.93 s: 1.9 MB/s, 0.1 requests/s; 0 HTTP/2; 4096 reads (8.0 KB each), longest wait for a read 447 ms
+[nettest] title main 109: end: per request: median 10204.6 ms, 95% 10204.6 ms, longest 10204.6 ms; first byte: median 56.0 ms, 95% 56.0 ms
+[nettest] title main 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 20.7 ms (longest 20.7), TLS first 20.7 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title main 109: end: CPU: this thread 0.388 s (12.12 ms per MB, 193.87 ms per request; includes the loop's other work), process 0.403 s; context switches 7854 voluntary, 244 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 1623 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=bulk url=https://<mac>:8783/bulk/16 count=2 insecure=1 read=64
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=bulk, 2 requests one after another of https://<mac>:8783/bulk/16; 64 KB per read, priority 10, 6 connections per host, any certificate; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: request 1: 16.00 MB in 6073 ms (2.6 MB/s), first byte after 8.1 ms, 1024 reads, longest wait for one 434 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.7 ms, TLS 8.4 ms)
+[nettest] title main 109: request 2: 16.00 MB in 8055 ms (2.0 MB/s), first byte after 11.3 ms, 1024 reads, longest wait for one 169 ms, HTTP/1.1 on a kept connection
+[nettest] title main 109: end: 2 requests (0 failed), 32.0 MB in 14.13 s: 2.3 MB/s, 0.1 requests/s; 0 HTTP/2; 2048 reads (16.0 KB each), longest wait for a read 434 ms
+[nettest] title main 109: end: per request: median 8054.8 ms, 95% 8054.8 ms, longest 8054.8 ms; first byte: median 11.3 ms, 95% 11.3 ms
+[nettest] title main 109: end: 1 new connections: DNS median 0.0 ms (longest 0.0), TCP median 5.7 ms (longest 5.7), TLS first 8.4 ms, the 0 after it median 0.0 ms (longest 0.0)
+[nettest] title main 109: end: CPU: this thread 0.342 s (10.69 ms per MB, 171.07 ms per request; includes the loop's other work), process 0.355 s; context switches 6791 voluntary, 230 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 1351 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=many url=https://<mac>:8783/small/2048 count=500 parallel=6 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=many, 500 requests of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: start: 6 in flight at once
+[nettest] title main 109: end: 500 requests (0 failed), 1.0 MB in 1.32 s: 0.7 MB/s, 380.0 requests/s; 0 HTTP/2; 500 reads (2.0 KB each), longest wait for a read 379 ms
+[nettest] title main 109: end: per request: median 9.8 ms, 95% 39.6 ms, longest 418.3 ms; first byte: median 8.8 ms, 95% 30.8 ms
+[nettest] title main 109: end: 6 new connections: DNS median 0.0 ms (longest 0.0), TCP median 10.0 ms (longest 13.3), TLS first 11.1 ms, the 5 after it median 9.0 ms (longest 9.8)
+[nettest] title main 109: end: CPU: this thread 0.105 s (0.00 ms per MB, 0.21 ms per request; includes the loop's other work), process 0.111 s; context switches 584 voluntary, 55 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 125 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)
+== proc=title thread=main mode=conn url=https://<mac>:8783/small/2048 count=20 insecure=1
+{"ok":true,"message":"Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test."}
+[nettest] title main 109: start: mode=conn, 20 requests one after another of https://<mac>:8783/small/2048; 8 KB per read, priority 10, 6 connections per host, any certificate; on the main loop, shared with all it does; libsoup 3.8.1
+[nettest] title main 109: request 1: 0.00 MB in 32 ms (0.1 MB/s), first byte after 8.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.1 ms, TCP 8.0 ms, TLS 15.2 ms)
+[nettest] title main 109: request 2: 0.00 MB in 28 ms (0.1 MB/s), first byte after 7.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.3 ms, TLS 11.6 ms)
+[nettest] title main 109: request 3: 0.00 MB in 26 ms (0.1 MB/s), first byte after 5.3 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 12.8 ms, TLS 7.9 ms)
+[nettest] title main 109: request 4: 0.00 MB in 24 ms (0.1 MB/s), first byte after 6.6 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 9.6 ms, TLS 7.3 ms)
+[nettest] title main 109: request 5: 0.00 MB in 26 ms (0.1 MB/s), first byte after 8.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.9 ms, TLS 9.5 ms)
+[nettest] title main 109: request 6: 0.00 MB in 25 ms (0.1 MB/s), first byte after 5.0 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 9.3 ms, TLS 10.2 ms)
+[nettest] title main 109: request 7: 0.00 MB in 23 ms (0.1 MB/s), first byte after 7.7 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.0 ms, TLS 8.5 ms)
+[nettest] title main 109: request 8: 0.00 MB in 22 ms (0.1 MB/s), first byte after 6.7 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.6 ms, TLS 8.3 ms)
+[nettest] title main 109: request 9: 0.00 MB in 20 ms (0.1 MB/s), first byte after 5.4 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.2 ms, TLS 7.5 ms)
+[nettest] title main 109: request 10: 0.00 MB in 23 ms (0.1 MB/s), first byte after 6.3 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.4 ms, TLS 10.8 ms)
+[nettest] title main 109: request 11: 0.00 MB in 24 ms (0.1 MB/s), first byte after 6.3 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.4 ms, TLS 9.7 ms)
+[nettest] title main 109: request 12: 0.00 MB in 25 ms (0.1 MB/s), first byte after 6.9 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.7 ms, TLS 10.1 ms)
+[nettest] title main 109: request 13: 0.00 MB in 24 ms (0.1 MB/s), first byte after 6.5 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.2 ms, TLS 8.5 ms)
+[nettest] title main 109: request 14: 0.00 MB in 23 ms (0.1 MB/s), first byte after 6.2 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.2 ms, TLS 8.6 ms)
+[nettest] title main 109: request 15: 0.00 MB in 22 ms (0.1 MB/s), first byte after 5.7 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.0 ms, TLS 8.4 ms)
+[nettest] title main 109: request 16: 0.00 MB in 23 ms (0.1 MB/s), first byte after 7.1 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 5.7 ms, TLS 8.8 ms)
+[nettest] title main 109: request 17: 0.00 MB in 24 ms (0.1 MB/s), first byte after 7.5 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.9 ms, TLS 9.7 ms)
+[nettest] title main 109: request 18: 0.00 MB in 20 ms (0.1 MB/s), first byte after 5.9 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 6.5 ms, TLS 7.1 ms)
+[nettest] title main 109: request 19: 0.00 MB in 24 ms (0.1 MB/s), first byte after 7.2 ms, 1 reads, longest wait for one 0 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 8.2 ms, TLS 8.4 ms)
+[nettest] title main 109: request 20: 0.00 MB in 23 ms (0.1 MB/s), first byte after 6.6 ms, 1 reads, longest wait for one 1 ms, HTTP/1.1 on a new connection (DNS 0.0 ms, TCP 7.0 ms, TLS 9.0 ms)
+[nettest] title main 109: end: 20 requests (0 failed), 0.0 MB in 0.48 s: 0.1 MB/s, 41.3 requests/s; 0 HTTP/2; 20 reads (2.0 KB each), longest wait for a read 1 ms
+[nettest] title main 109: end: per request: median 24.0 ms, 95% 27.7 ms, longest 31.8 ms; first byte: median 6.6 ms, 95% 8.4 ms
+[nettest] title main 109: end: 20 new connections: DNS median 0.0 ms (longest 0.1), TCP median 7.2 ms (longest 12.8), TLS first 15.2 ms, the 19 after it median 8.6 ms (longest 11.6)
+[nettest] title main 109: end: CPU: this thread 0.025 s (0.00 ms per MB, 1.24 ms per request; includes the loop's other work), process 0.041 s; context switches 191 voluntary, 12 involuntary
+[nettest] title main 109: end: loop probe (every 10 ms, priority 10): 45 ticks, 0 of them 20 ms or more late, the latest by 1 ms
+(ended)

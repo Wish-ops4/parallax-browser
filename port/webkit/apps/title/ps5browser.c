@@ -65,6 +65,7 @@
 #include <wpe/ps5/wpe-ps5.h>
 #include "../common/crashguard.h"
 #include "../common/writetest.h" /* development builds: POST /debug/write-test */
+#include "../common/nettest.h" /* development builds: POST /debug/net-test */
 #include <wpe/webkit.h>
 #include <wpe/wpe-platform.h>
 
@@ -2676,6 +2677,160 @@ static void writeTestServe(PushOut* client, const char* from, gboolean get, cons
     g_free(probe);
     g_free(proc);
 }
+
+/* The network fetch test (apps/common/nettest.c, which lists what a test can
+ * vary; spikes/16-network-in-title): development builds only.
+ *   POST /debug/net-test   url= mode= count= ... (query or form)
+ *        proc=title (default): in this process, on thread=new (default, a
+ *        thread and main context of its own) or thread=main (on the main
+ *        loop, beside the UI and the pages in the browser process: where a
+ *        NetworkProcess in the title would run; the loop is not stopped);
+ *        proc=payload: in a ps5wk-child task payload, where the
+ *        NetworkProcess runs now.
+ *   GET /debug/net-test    {"running":…,"lines":[…]}: the last test's lines
+ * The lines are in the log too ("[nettest] ..."). One test at a time. */
+static GMutex netTestLock;
+static GString* netTestLines;
+static gboolean netTestRunning;
+static char* netTestSpec;
+
+static void netTestKeep(const char* line)
+{
+    g_mutex_lock(&netTestLock);
+    if (netTestLines && netTestLines->len < 256 * 1024) {
+        g_string_append(netTestLines, line);
+        g_string_append_c(netTestLines, '\n');
+    }
+    g_mutex_unlock(&netTestLock);
+}
+
+static void netTestSay(const char* line, void* data)
+{
+    (void)data;
+    spike_log("%s", line);
+    netTestKeep(line);
+}
+
+static void netTestEnd(void)
+{
+    g_mutex_lock(&netTestLock);
+    netTestRunning = FALSE;
+    g_mutex_unlock(&netTestLock);
+}
+
+static void* netTestThread(void* data)
+{
+    (void)data;
+    ps5wk_net_test(netTestSpec, "title thread", netTestSay, NULL);
+    netTestEnd();
+    return NULL;
+}
+
+static void netTestEndedOnMain(int failed, void* data)
+{
+    (void)failed;
+    (void)data;
+    netTestEnd();
+}
+
+static gboolean netTestOnMain(gpointer data)
+{
+    (void)data;
+    if (ps5wk_net_test_start(netTestSpec, "title main", netTestSay, NULL, netTestEndedOnMain, NULL))
+        netTestEnd();
+    return G_SOURCE_REMOVE;
+}
+
+static void netTestPayloadOutput(const char* line, gpointer data)
+{
+    (void)data;
+    netTestKeep(line); /* the task's relay logs it */
+}
+
+static void netTestPayloadEnded(gboolean launched, gpointer data)
+{
+    (void)data;
+    if (!launched)
+        netTestSay("[nettest] the payload did not start", NULL);
+    netTestEnd();
+}
+
+static void netTestServe(PushOut* client, const char* from, gboolean get, const char* query, const char* body)
+{
+    if (get) {
+        g_mutex_lock(&netTestLock);
+        GString* reply = g_string_new(NULL);
+        g_string_append_printf(reply, "{\"ok\":true,\"running\":%s,\"lines\":[", netTestRunning ? "true" : "false");
+        char** lines = g_strsplit(netTestLines ? netTestLines->str : "", "\n", -1);
+        for (unsigned i = 0, listed = 0; lines[i]; i++) {
+            if (!*lines[i])
+                continue;
+            char* quoted = jsonString(lines[i]);
+            g_string_append_printf(reply, "%s%s", listed++ ? "," : "", quoted);
+            g_free(quoted);
+        }
+        g_strfreev(lines);
+        g_mutex_unlock(&netTestLock);
+        g_string_append(reply, "]}\n");
+        pushReply(client, 200, "application/json", reply->str);
+        g_string_free(reply, TRUE);
+        return;
+    }
+    g_mutex_lock(&netTestLock);
+    gboolean busy = netTestRunning;
+    if (!busy) {
+        netTestRunning = TRUE;
+        if (!netTestLines)
+            netTestLines = g_string_new(NULL);
+        g_string_truncate(netTestLines, 0);
+    }
+    g_mutex_unlock(&netTestLock);
+    if (busy) {
+        settingsReplyJSON(client, 409, FALSE, "a network test is running: GET /debug/net-test shows it");
+        return;
+    }
+    /* Only the test's own keys go on (to a payload's launch header and the
+     * log): never the PIN. */
+    GString* spec = g_string_new(NULL);
+    for (const char* const* key = ps5wk_net_test_keys; *key; key++) {
+        char* value = query ? formValue(query, *key) : NULL;
+        if (!value && body)
+            value = formValue(body, *key);
+        if (value) {
+            char* escaped = g_uri_escape_string(value, "/:", FALSE);
+            g_string_append_printf(spec, "%s%s=%s", spec->len ? "&" : "", *key, escaped);
+            g_free(escaped);
+        }
+        g_free(value);
+    }
+    char* proc = query ? formValue(query, "proc") : NULL;
+    if (!proc && body)
+        proc = formValue(body, "proc");
+    char* thread = formValue(spec->str, "thread");
+    g_free(netTestSpec); /* the test before has ended: netTestRunning was FALSE */
+    netTestSpec = g_string_free(spec, FALSE);
+    const gboolean payload = proc && !strcmp(proc, "payload");
+    const gboolean onMain = !payload && thread && !strcmp(thread, "main");
+    spike_log("[nettest] asked by %s: %s in %s", from, netTestSpec, payload ? "a payload" : onMain ? "the title, on the main loop" : "the title, on a thread of its own");
+    gboolean started = TRUE;
+    pthread_t test;
+    if (payload)
+        /* A launch header's argument: no spaces, and the line has 255 characters for it. */
+        started = strlen(netTestSpec) < 240 && !strchr(netTestSpec, ' ') && wpe_process_manager_get_default()
+            && wpe_process_manager_ps5_run_task(wpe_process_manager_get_default(), "nettest", netTestSpec, netTestPayloadOutput, netTestPayloadEnded, NULL);
+    else if (onMain)
+        g_idle_add(netTestOnMain, NULL);
+    else if (!pthread_create(&test, NULL, netTestThread, NULL))
+        pthread_detach(test);
+    else
+        started = FALSE;
+    if (!started)
+        netTestEnd();
+    settingsReplyJSON(client, started ? 200 : 503, started,
+        started ? "Network test started: its lines are in the log ([nettest]) and in GET /debug/net-test." : "The network test couldn't start (in a payload, the test's description must be under 240 characters).");
+    g_free(thread);
+    g_free(proc);
+}
 #endif
 
 /* TRUE: the client socket is someone else's now (a file transfer). */
@@ -3034,6 +3189,14 @@ static gboolean pushRoute(PushOut* client, const char* from, gboolean trusted, c
             settingsReplyJSON(client, 503, FALSE, "the browser is closing");
         else
             writeTestServe(client, from, get, query, body);
+    } else if (!strcmp(path, "/debug/net-test") && (get || post)) {
+        /* The network fetch test (above): the settings' rules. */
+        if (!pinOK && !trusted)
+            settingsReplyJSON(client, 403, FALSE, "wrong or missing PIN");
+        else if (windDownStart && post)
+            settingsReplyJSON(client, 503, FALSE, "the browser is closing");
+        else
+            netTestServe(client, from, get, query, body);
 #endif
     } else if (g_str_has_prefix(path, "/downloads/") && get) {
         /* A finished download, to another device: the PIN as for /open. */

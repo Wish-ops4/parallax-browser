@@ -17,6 +17,7 @@
 #include "../common/watchdog.h"
 #include "../common/ps5locks.h"
 #include "../common/writetest.h" // development builds: the "writetest" task
+#include "../common/nettest.h" // development builds: the "nettest" task
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1143,6 +1144,29 @@ int main(int, char**)
             result = threadResult ? 1 : 0;
         } else
             result = ps5wk_write_test(path, "payload main", writeTestSay, nullptr) ? 1 : 0;
+        fflush(stdout);
+        fflush(stderr);
+        _exit(result);
+    }
+    // The network fetch test (apps/common/nettest.c; the title's
+    // POST /debug/net-test with proc=payload; spikes/16-network-in-title):
+    // on a thread of its own, as the NetworkProcess's main thread is
+    // (runWebKit), with a task payload's environment (the CA bundle).
+    if (!strcmp(type, "nettest")) {
+        ps5wk_crash_guard_install("nettest");
+        setupEnvironment(path);
+        g_io_openssl_load(nullptr);
+        writeTestSpec = path;
+        int result = 1;
+        pthread_t thread;
+        if (!pthread_create(&thread, nullptr, [](void*) -> void* {
+                return ps5wk_net_test(writeTestSpec, "payload thread", writeTestSay, nullptr) ? &writeTestSpec : nullptr;
+            }, nullptr)) {
+            void* threadResult = nullptr;
+            pthread_join(thread, &threadResult);
+            result = threadResult ? 1 : 0;
+        } else
+            LOG("nettest: no thread (errno %d)", errno);
         fflush(stdout);
         fflush(stderr);
         _exit(result);
