@@ -2,7 +2,7 @@
  * ps5browser: the WebKit UIProcess as PS5 title PPSA99207 (Milestone 1).
  *
  * WPE WebKit with the PS5 WPE Platform backend (wpe-ps5): the page is shown
- * on the TV through ps5-opengl, the DualSense drives it, and the WebProcess
+ * on the TV through WebKit's ANGLE on Vulkan (RADV), the DualSense drives it, and the WebProcess
  * and NetworkProcess run as elfldr payloads (/app0/ps5wk-child.elf, launched
  * by WPEProcessManagerPS5). Pages are painted on the CPU (hardware
  * acceleration off) and arrive as shared-memory buffers.
@@ -1562,8 +1562,7 @@ static gboolean headerValue(const char* headers, const char* name, char* out, si
 extern char spike_title_relaunch[16] __attribute__((weak));
 
 /* The running title's ID, from its own param.json: PPSA99207, or another
- * when the same build is packaged as a test title (PPSA99208, the GPU=radv
- * test browser). Restart browser starts this one again; with the fixed
+ * when the same build is packaged as a test title (PPSA99208). Restart browser starts this one again; with the fixed
  * PPSA99207 the restart helper refused to restart PPSA99208 ("PPSA99207 is
  * not pid N"). Updates keep PPSA99207: the release zip installs only there. */
 static const char* ownTitleId(void)
@@ -1737,7 +1736,6 @@ static gboolean restartPageOnMain(gpointer data)
  * (on by default from 0.2.0; before, a webgpu-on file turned it on), and
  * off with Safer browsing whatever it says. */
 #define NO_WEBGPU_FLAG "/data/ps5webkit/no-webgpu"
-void ps5wk_gpu_submit_lock(void) __attribute__((weak));
 static gboolean saferBrowsing;
 
 static gboolean flagFile(const char* path)
@@ -1759,11 +1757,8 @@ static void applyWebContentSettings(void)
         spike_log("settings: WebGL %s%s", webgl ? "on" : "off", saferBrowsing ? " (Safer browsing)" : "");
     }
     /* WebGPU has no WebKitSettings property: it is the feature "WebGPU"
-     * (the WebGPUEnabled preference). Every build has the feature, so in a
-     * build without Dawn (no titleradv.c, which defines
-     * ps5wk_gpu_submit_lock) it stays off: on, pages would find a
-     * navigator.gpu with nothing behind it and not fall back to WebGL. */
-    gboolean webgpu = !saferBrowsing && !flagFile(NO_WEBGPU_FLAG) && ps5wk_gpu_submit_lock;
+     * (the WebGPUEnabled preference). */
+    gboolean webgpu = !saferBrowsing && !flagFile(NO_WEBGPU_FLAG);
     WebKitFeatureList* features = settings ? webkit_settings_get_all_features() : NULL;
     WebKitFeature* feature = features ? webkit_feature_list_find(features, "WebGPU") : NULL;
     if (feature && webkit_settings_get_feature_enabled(settings, feature) != webgpu) {

@@ -52,7 +52,6 @@ prospero-clang++ -std=c++20 -O2 -fno-exceptions -fno-rtti "${TF[@]}" -c "$NATIVE
 grep -q '^PS5WK_GPU_RADV:[A-Z]*=ON' "$BLD/CMakeCache.txt" 2>/dev/null &&
     grep -q '^USE_DAWN:BOOL=ON' "$BLD/CMakeCache.txt" ||
     { echo "$BLD is not a build of port/webkit/build.sh (no PS5WK_GPU_RADV/USE_DAWN in its CMakeCache)" >&2; exit 1; }
-RADV_FLAGS=(-DPS5WK_GPU_RADV=1)
 rm -f "$W/obj/runtime_shims.o" "$W/obj/titlert.o" "$W/obj/egl_symbols.inc"
 # stdout and stderr into a file (titlert.c).
 prospero-clang -std=gnu11 -O2 -Wall "${TF[@]}" -c "$HERE/titlert.c" -o "$W/obj/titlert.o"
@@ -102,7 +101,7 @@ prospero-clang -std=gnu11 -O2 -Wall "${TF[@]}" ${DEBUG_FLAGS[@]+"${DEBUG_FLAGS[@
 prospero-clang -std=gnu11 -O2 -Wall "${TF[@]}" -c "$HERE/../common/ps5unwind.c" -o "$W/obj/ps5unwind.o"
 cp "$SYS/lib/libc.a" "$W/libc-title.a"
 /opt/homebrew/opt/llvm@18/bin/llvm-ar d "$W/libc-title.a" syscalls.o
-prospero-clang -std=c11 -O2 "${TF[@]}" "${RADV_FLAGS[@]}" -c "$HERE/dlshim.c" -o "$W/obj/dlshim.o"
+prospero-clang -std=c11 -O2 "${TF[@]}" -c "$HERE/dlshim.c" -o "$W/obj/dlshim.o"
 prospero-clang -std=c11 -O2 "${TF[@]}" -I"$ROOT/spikes" -DLOG_HOST="\"$PS5WK_LOG_HOST\"" -DLOG_PORT="$PS5WK_LOG_PORT" \
     -c "$ROOT/spikes/common/title_exit.c" -o "$W/obj/title_exit.o"
 prospero-clang -std=c11 -O2 "${TF[@]}" -I"$ROOT/spikes" -c "$ROOT/spikes/common/psvr2/psvr2.c" -o "$W/obj/psvr2.o"
@@ -115,7 +114,7 @@ AGC="$SYS/lib/libSceAgc.so"
 AGCDRIVER="$SYS/lib/libSceAgcDriver.so"
 rm -f "$W/obj/cpu_model.o" "$W/obj/titleradv.o"
 "$ROOT/port/deps/radv/radv-object.sh"
-prospero-clang -std=gnu11 -O2 -Wall "${TF[@]}" "${RADV_FLAGS[@]}" -c "$HERE/titleradv.c" -o "$W/obj/titleradv.o"
+prospero-clang -std=gnu11 -O2 -Wall "${TF[@]}" -c "$HERE/titleradv.c" -o "$W/obj/titleradv.o"
 radv_inputs=("$ROOT/build/radv-ps5/radv-local.o" --wrap=dlclose)
 
 # 3. ps5browser's objects and libraries, from the link line ninja used.

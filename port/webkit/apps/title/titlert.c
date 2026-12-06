@@ -1,11 +1,10 @@
 /*
- * titlert.c - stdout and stderr into a file, in GPU=radv builds.
+ * titlert.c - stdout and stderr into a file.
  *
- * GPU=gl builds get this from ps5-opengl's native-app/runtime_shims.c
- * (/download0/ps5-opengl.log), with __assert, openlog, popen and pclose,
- * which libc.a has as well. GPU=radv builds don't link ps5-opengl
- * (HANDOVER-radv.md Phase 5), so the title keeps only the log: what is
- * printed before titlelog.c takes stderr over, and stdout after.
+ * The retired ps5-opengl build got this from ps5-opengl's
+ * native-app/runtime_shims.c, with __assert, openlog, popen and pclose,
+ * which libc.a has as well; the title keeps only the log: what is printed
+ * before titlelog.c takes stderr over, and stdout after.
  */
 #include <stdio.h>
 

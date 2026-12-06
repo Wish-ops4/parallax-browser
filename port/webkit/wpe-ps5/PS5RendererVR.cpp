@@ -71,9 +71,8 @@ int psvr2_device_status(uint32_t* status, int* worn, int* lens_mm) __attribute__
 int psvr2_build_tsharp_rgba8(uint32_t out[8], uint64_t gpu_address, uint32_t width, uint32_t height, uint32_t pitch_bytes, uint32_t sw_mode) __attribute__((weak));
 }
 
-#if PS5WK_GPU_RADV
 #include <vulkan/vulkan.h>
-// GPU=radv: the eye buffers are RADV images on ANGLE's VkDevice, laid out as
+// The eye buffers are RADV images on ANGLE's VkDevice, laid out as
 // scanout images (SW_64KB_R_X, what Hmd2 takes; spikes/15-radv-only 15c),
 // wrapped as GL textures (EGL_VULKAN_IMAGE_ANGLE). On the PS5 a RADV
 // buffer's GPU address is its CPU mapping.
@@ -260,7 +259,6 @@ void radvFreeEyeBuffer(EGLDisplay display, RadvEyeBuffer& b, GLuint texture)
     b = RadvEyeBuffer { };
 }
 } // namespace
-#endif
 
 void ps5RendererUploadPanel(unsigned& texture, const PS5TextImage&);
 
@@ -292,9 +290,7 @@ struct PS5VRState {
     int eye { kEyeSize };
     GLuint eyeTexture[PSVR2_MAX_BUFFERS] { };
     GLuint eyeFBO[PSVR2_MAX_BUFFERS] { };
-#if PS5WK_GPU_RADV
     RadvEyeBuffer radvEye[PSVR2_MAX_BUFFERS];
-#endif
     float tan[2][4] { };
     int projection { 0 };
     float fisheyeHalf { static_cast<float>(M_PI / 2) };
@@ -867,7 +863,6 @@ bool PS5Renderer::vrStart(int projection, float fisheyeDegrees, char* message, s
         }
     }
 
-#if PS5WK_GPU_RADV
     // Three side-by-side eye buffers: RADV scanout images (SW_64KB_R_X, what
     // Hmd2 takes) on ANGLE's device, with T#s built for their addresses.
     char radvWhy[200] = "";
@@ -912,52 +907,6 @@ bool PS5Renderer::vrStart(int projection, float fisheyeDegrees, char* message, s
         delete vr;
         return false;
     }
-#else
-    // Three side-by-side eye buffers, exported as T#s (ps5-opengl lays
-    // immutable RGBA8 textures out as SW_64KB_R_X, what Hmd2 takes).
-    typedef EGLBoolean (*ExportFunction)(EGLDisplay, EGLContext, GLuint, uint32_t[8], uint64_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*);
-    auto exportDescriptor = reinterpret_cast<ExportFunction>(eglGetProcAddress("eglExportTextureDescriptorPS5"));
-    uint32_t tsharp[PSVR2_MAX_BUFFERS][8] = { };
-    bool ok = exportDescriptor;
-    glGenTextures(PSVR2_MAX_BUFFERS, vr->eyeTexture);
-    glGenFramebuffers(PSVR2_MAX_BUFFERS, vr->eyeFBO);
-    for (int b = 0; ok && b < PSVR2_MAX_BUFFERS; b++) {
-        glBindTexture(GL_TEXTURE_2D, vr->eyeTexture[b]);
-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 2 * vr->eye, vr->eye);
-        glBindFramebuffer(GL_FRAMEBUFFER, vr->eyeFBO[b]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, vr->eyeTexture[b], 0);
-        ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-        uint64_t address = 0;
-        uint32_t width = 0, height = 0, pitch = 0, swizzle = 0;
-        if (ok)
-            ok = exportDescriptor(m_eglDisplay, m_eglContext, vr->eyeTexture[b], tsharp[b], &address, &width, &height, &pitch, &swizzle);
-        if (ok && !b)
-            VRLOG("eye buffers %dx%d, T# export: address 0x%llx %ux%u pitch %u sw_mode %u", 2 * vr->eye, vr->eye,
-                static_cast<unsigned long long>(address), width, height, pitch, swizzle);
-        if (ok) {
-            // Start black, so nothing stale is ever shown.
-            glViewport(0, 0, 2 * vr->eye, vr->eye);
-            glClearColor(0, 0, 0, 1);
-            glClear(GL_COLOR_BUFFER_BIT);
-        }
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glFinish();
-    if (!ok) {
-        VRLOG("eye buffer setup failed (export %s, GL 0x%x, EGL 0x%04x)", exportDescriptor ? "found" : "missing", glGetError(), eglGetError());
-        snprintf(message, messageSize, "The headset could not be set up (eye buffers).");
-        if (!vr->sim)
-            psvr2_close();
-        glDeleteFramebuffers(PSVR2_MAX_BUFFERS, vr->eyeFBO);
-        glDeleteTextures(PSVR2_MAX_BUFFERS, vr->eyeTexture);
-        delete vr;
-        return false;
-    }
-    auto freeEyeBuffers = [&] {
-        glDeleteFramebuffers(PSVR2_MAX_BUFFERS, vr->eyeFBO);
-        glDeleteTextures(PSVR2_MAX_BUFFERS, vr->eyeTexture);
-    };
-#endif
 
     if (!vr->sim) {
         if (psvr2_start(tsharp, PSVR2_MAX_BUFFERS, vr->eye, vr->eye) != 0) {
@@ -997,12 +946,8 @@ void PS5Renderer::vrStop(const char* why)
         psvr2_close(); // leaves VR mode first, so the compositor stops reading the eye buffers
     glFinish();
     glDeleteFramebuffers(PSVR2_MAX_BUFFERS, vr->eyeFBO);
-#if PS5WK_GPU_RADV
     for (int b = 0; b < PSVR2_MAX_BUFFERS; b++)
         radvFreeEyeBuffer(m_eglDisplay, vr->radvEye[b], vr->eyeTexture[b]);
-#else
-    glDeleteTextures(PSVR2_MAX_BUFFERS, vr->eyeTexture);
-#endif
     if (vr->hintTexture)
         glDeleteTextures(1, &vr->hintTexture);
     if (vr->tvTexture)

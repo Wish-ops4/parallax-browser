@@ -46,7 +46,7 @@
  * WPEDisplayPS5:
  *
  * The PS5 [class@WPEPlatform.Display]: one fullscreen view on the TV through
- * ps5-opengl's EGL window surface, DualSense input mapped to keyboard and
+ * an EGL window surface (ANGLE on Vulkan, over RADV), DualSense input mapped to keyboard and
  * pointer events, the system keyboard (libSceImeDialog) as input method, and
  * auxiliary processes launched as elfldr payloads (WPEProcessManagerPS5).
  *

@@ -816,8 +816,7 @@ void PS5PerfOverlay::Impl::rebuild(int64_t now, int width, int height, const PS5
         ms(w.intervalMax, 25, 40), w.intervalMax, cLabel, cLabel, cValue, w.workSum / frames, cLabel, ms(w.workMax, 10, 14), w.workMax));
     lines.push_back(format("%c apply %c%.1f %cvideo %c%.1f %cscene %c%.1f %cdraw %c%.1f", cLabel, cValue, w.applySum / frames, cLabel, cValue,
         w.videoSum / frames, cLabel, cValue, w.sceneSum / frames, cLabel, cValue, w.drawSum / frames));
-    // GPU: the render thread's GL work per frame, start to swap (GPU=radv; ps5-opengl has no
-    // timer queries).
+    // GPU: the render thread's GL work per frame, start to swap.
     std::string gpu = w.gpuFrames ? format("%c%.1f%c/%c%.1f", cValue, w.gpuSum / w.gpuFrames, cLabel, ms(w.gpuMax, 10, 14), w.gpuMax) : format("%cn/a", cDim);
     lines.push_back(format("%c render %c%.1f%c/%c%.1f %cswap %c%.1f%c/%c%.1f %cGPU %s", cLabel, cValue, w.renderSum / frames, cLabel, cValue,
         w.renderMax, cLabel, cValue, w.swapSum / frames, cLabel, cValue, w.swapMax, cLabel, gpu.c_str()));

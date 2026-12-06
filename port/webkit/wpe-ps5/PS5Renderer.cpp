@@ -64,46 +64,12 @@ bool ps5RendererGLInfo(PS5RendererGLInfo& info)
     return true;
 }
 
-// The title's GPU submission lock (apps/title/titleradv.c; WebGPU builds only):
-// held around this thread's GL work so that RADV's submissions never fall
-// between two of ps5-opengl's, or the other way round.
-extern "C" void ps5wk_gpu_submit_lock(void) __attribute__((weak));
-extern "C" int ps5wk_gpu_submit_unlock(void) __attribute__((weak));
-// ps5-opengl: eglSwapBuffers queues the flip and returns; the first draw into the back buffer of
-// the next frame waits for it. This is that wait, on its own.
-extern "C" int ps5_agc_gate2_wait_present(void) __attribute__((weak));
-
-namespace {
-#if PS5WK_GPU_RADV
-// GPU=radv: the compositor, WebGL and WebGPU are all RADV, whose PS5 winsys puts the process's
-// submissions in order on one queue: no lock, and no flush of its own before the swap.
-struct GPUSubmitLock {
-    void release() { }
-};
-#else
-struct GPUSubmitLock {
-    GPUSubmitLock()
-    {
-        if (ps5wk_gpu_submit_lock)
-            ps5wk_gpu_submit_lock();
-    }
-    ~GPUSubmitLock() { release(); }
-    // After a glFlush(): what this thread drew is submitted.
-    void release()
-    {
-        if (m_released || !ps5wk_gpu_submit_unlock)
-            return;
-        m_released = true;
-        glFlush();
-        ps5wk_gpu_submit_unlock();
-    }
-    bool m_released { false };
-};
-#endif
-}
+// The compositor, WebGL and WebGPU are all RADV, whose PS5 winsys puts the
+// process's submissions in order on one queue: no submission lock between
+// drivers (there was one while the compositor was on ps5-opengl).
 
 // GL is reached through libepoxy. In the title its dlopen()/dlsym() resolve
-// to the statically linked ps5-opengl (port/webkit/apps/title/dlshim.c).
+// to WebKit's ANGLE (port/webkit/apps/title/dlshim.c).
 
 PS5Renderer& PS5Renderer::singleton()
 {
@@ -507,8 +473,7 @@ void PS5Renderer::hideSplashWhenDue()
     hideSplash(why);
 }
 
-#if PS5WK_GPU_RADV
-// GPU=radv: ANGLE's Vulkan backend on RADV, on ANGLE's "simple" display
+// ANGLE's Vulkan backend on RADV, on ANGLE's "simple" display
 // (VK_KHR_display, which PS5_Mesa's RADV puts on VideoOut), an ES 3.1
 // context (spikes/15-radv-only 15a). epoxy reaches ANGLE's entry points
 // (apps/title/dlshim.c).
@@ -594,56 +559,15 @@ bool PS5Renderer::initializeANGLE(void*& display, void*& config, void*& surface,
         reinterpret_cast<const char*>(glGetString(GL_RENDERER)), reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     return true;
 }
-#endif
 
 bool PS5Renderer::initializeGL(char* error, unsigned errorSize)
 {
-    // Mesa's glthread for every context of the title (the compositor's and
-    // WebGL's): ps5-opengl reads PS5_GLTHREAD when the display is initialized
-    // and each context is made (FEASIBILITY §4.2c). Off unless
-    // /data/ps5webkit/gl-thread exists (spikes/11-webgl M4, to measure).
-    if (!getenv("PS5_GLTHREAD") && !access("/data/ps5webkit/gl-thread", F_OK)) {
-        setenv("PS5_GLTHREAD", "1", 1);
-        g_message("[wpe-ps5] glthread on for the title's GL contexts (/data/ps5webkit/gl-thread)");
-    }
-#if PS5WK_GPU_RADV
     EGLDisplay display;
     EGLConfig config = nullptr;
     EGLSurface surface = EGL_NO_SURFACE;
     EGLContext context = EGL_NO_CONTEXT;
     if (!initializeANGLE(display, config, surface, context, error, errorSize))
         return false;
-#else
-    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) {
-        snprintf(error, errorSize, "eglInitialize failed (0x%04x)", eglGetError());
-        return false;
-    }
-    if (!eglBindAPI(EGL_OPENGL_API)) {
-        snprintf(error, errorSize, "eglBindAPI(EGL_OPENGL_API) failed (0x%04x)", eglGetError());
-        return false;
-    }
-    static const EGLint configAttributes[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE
-    };
-    static const EGLint contextAttributes[] = {
-        EGL_CONTEXT_MAJOR_VERSION_KHR, 4, EGL_CONTEXT_MINOR_VERSION_KHR, 6,
-        EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR, EGL_NONE
-    };
-    EGLConfig config;
-    EGLint count = 0;
-    if (!eglChooseConfig(display, configAttributes, &config, 1, &count) || count != 1) {
-        snprintf(error, errorSize, "eglChooseConfig failed (0x%04x)", eglGetError());
-        return false;
-    }
-    EGLSurface surface = eglCreateWindowSurface(display, config, static_cast<EGLNativeWindowType>(0), nullptr);
-    EGLContext context = surface != EGL_NO_SURFACE ? eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttributes) : EGL_NO_CONTEXT;
-    if (surface == EGL_NO_SURFACE || context == EGL_NO_CONTEXT || !eglMakeCurrent(display, surface, surface, context)) {
-        snprintf(error, errorSize, "EGL window surface/context failed (0x%04x)", eglGetError());
-        return false;
-    }
-#endif
     eglQuerySurface(display, surface, EGL_WIDTH, &m_width);
     eglQuerySurface(display, surface, EGL_HEIGHT, &m_height);
     if (m_width <= 0 || m_height <= 0) {
@@ -887,9 +811,7 @@ void PS5Renderer::threadMain()
                 g_mutex_lock(&m_lock);
                 m_compositorRequested = false;
                 g_mutex_unlock(&m_lock);
-                GPUSubmitLock gpuSubmitLock;
                 m_compositor->applyPending();
-                gpuSubmitLock.release();
                 m_compositor->didPresent();
             }
             continue;
@@ -978,39 +900,28 @@ void PS5Renderer::threadMain()
             if (m_perf)
                 m_perf->setActive(perfWanted);
             m_perfOn = perfWanted;
-#if PS5WK_GPU_RADV
             if (!perfWanted) {
                 for (auto& pending : m_gpuTimerPending)
                     pending = false; // not read: a query is ended, so it can begin again
             }
-#endif
         }
 
         // The wait for the last frame's flip, before the lock and not inside the first draw under
         // it: it is most of a frame (13.7 of 16.7 ms), and Dawn waited as long for every
         // vkQueueSubmit of a page (a WebGPU emulator: 47% of its GPU thread's time, measured).
-#if !PS5WK_GPU_RADV // ANGLE waits in its swapchain acquire instead
-        if (ps5wk_gpu_submit_lock && ps5_agc_gate2_wait_present)
-            ps5_agc_gate2_wait_present();
-#else
-        // GPU=radv: ANGLE's wait for the next swapchain image, now and outside its locks
+        // ANGLE's wait for the next swapchain image, now and outside its locks
         // (eglPrepareSwapBuffersANGLE acquires in an unlocked tail call). Left to the frame's
         // first draw into the window, it was made holding the share group's lock (on in this
         // build since the WebGL video crash fix) for most of a frame, and every other thread's GL
         // call waited for it: Dawn's video reads 4-14 ms in eglMakeCurrent, measured (HANDOVER-radv.md
-        // Phase 4). The same place as ps5-opengl's wait above.
+        // Phase 4).
         {
             using PrepareSwap = EGLBoolean (*)(EGLDisplay, EGLSurface);
             static PrepareSwap prepareSwap = reinterpret_cast<PrepareSwap>(eglGetProcAddress("eglPrepareSwapBuffersANGLE"));
             if (prepareSwap && m_eglSurface)
                 prepareSwap(m_eglDisplay, m_eglSurface);
         }
-#endif
-        // Until the swap: its wait for the vsync is not held against Dawn.
-        GPUSubmitLock gpuSubmitLock;
-#if PS5WK_GPU_RADV
         const bool gpuTimer = m_perfOn && m_perf && beginGPUTimer();
-#endif
         setUpCompositorIfWanted();
         serviceBufferRequests();
         int64_t start = nowUS();
@@ -1060,11 +971,8 @@ void PS5Renderer::threadMain()
             g_clear_pointer(&capturePath, g_free); // private browsing began meanwhile
         if (capturePath)
             writeCapture(capturePath);
-#if PS5WK_GPU_RADV
         if (gpuTimer)
             endGPUTimer();
-#endif
-        gpuSubmitLock.release();
         int64_t swapStart = nowUS();
         eglSwapBuffers(m_eglDisplay, m_eglSurface);
         int64_t swapEnd = nowUS();
@@ -1129,7 +1037,6 @@ void PS5Renderer::threadMain()
     }
 }
 
-#if PS5WK_GPU_RADV
 // The overlay's GPU time: EXT_disjoint_timer_query (ANGLE's, from Vulkan timestamps) around the
 // render thread's GL work of a frame, from its start to the swap: the compositor's scene, the UI,
 // video conversion, the overlay. Not WebGL's or WebGPU's own work, which other contexts submit.
@@ -1178,7 +1085,6 @@ void PS5Renderer::collectGPUTimers()
             m_perf->noteGPUTime(nanoseconds / 1e6);
     }
 }
-#endif
 
 void PS5Renderer::copyPage()
 {
@@ -1374,7 +1280,6 @@ bool PS5Renderer::videoFrameSize(uint64_t key, int* width, int* height)
     return *width > 0 && *height > 0;
 }
 
-#if PS5WK_GPU_RADV
 // copyVideoFrame in a WebGL context (WebGL 1 or 2 on ANGLE): the frame copied
 // with glCopySubTextureCHROMIUM (CHROMIUM_copy_texture, enabled in the
 // context the first time; ANGLE's Vulkan backend has it), which stores the
@@ -1417,7 +1322,6 @@ static bool copyVideoFrameWebGL(GLuint source, GLuint destination, int width, in
     glFlush();
     return true;
 }
-#endif
 
 void* PS5Renderer::copyVideoFrame(uint64_t key, unsigned texture, bool flipY)
 {
@@ -1425,8 +1329,7 @@ void* PS5Renderer::copyVideoFrame(uint64_t key, unsigned texture, bool flipY)
         return nullptr;
     GLsync done = nullptr;
     g_mutex_lock(&s_sharedVideoLock);
-#if PS5WK_GPU_RADV
-    // GPU=radv: this runs in the caller's context. WebGL's (WebKit's
+    // This runs in the caller's context. WebGL's (WebKit's
     // PS5WebGLVideoCopy.cpp; ANGLE_webgl_compatibility) copy with
     // CHROMIUM_copy_texture (copyVideoFrameWebGL). A WebGL 1 context is
     // OpenGL ES 2.0, without fences or glBlitFramebuffer: epoxy aborted at
@@ -1440,7 +1343,6 @@ void* PS5Renderer::copyVideoFrame(uint64_t key, unsigned texture, bool flipY)
         g_mutex_unlock(&s_sharedVideoLock);
         return copied;
     }
-#endif
     if (auto* entry = sharedVideoFrame(key, false); entry && entry->written) {
         glWaitSync(entry->written, 0, GL_TIMEOUT_IGNORED);
         GLuint fbos[2] = { };
@@ -1453,26 +1355,10 @@ void* PS5Renderer::copyVideoFrame(uint64_t key, unsigned texture, bool flipY)
         // An sRGB texture gets the frame's bytes as they are, as texImage2D
         // stores them: no linear-to-sRGB encoding on the write (on by
         // default in ES contexts; EXT_sRGB_write_control turns it off).
-#if PS5WK_GPU_RADV
-        // GPU=radv: WebGPU's textures here, never sRGB (WebGL's copy above).
-#else
-        static bool checkedSRGB;
-        if (!checkedSRGB) {
-            while (glGetError() != GL_NO_ERROR) { }
-        }
-        glDisable(GL_FRAMEBUFFER_SRGB);
-        if (!checkedSRGB) {
-            checkedSRGB = true;
-            if (GLenum error = glGetError())
-                g_message("[wpe-ps5] video frame copy: sRGB writes can't be turned off (GL error 0x%x): sRGB WebGL textures get encoded twice", error);
-        }
-#endif
+        // WebGPU's textures here, never sRGB (WebGL's copy above).
         // The stream's row 0 is the picture's top, as texImage2D's without
         // UNPACK_FLIP_Y.
         glBlitFramebuffer(0, 0, w, h, 0, flipY ? h : 0, w, flipY ? 0 : h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-#if !PS5WK_GPU_RADV
-        glEnable(GL_FRAMEBUFFER_SRGB);
-#endif
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glDeleteFramebuffers(2, fbos);

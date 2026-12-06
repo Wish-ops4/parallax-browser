@@ -33,10 +33,11 @@ struct PS5VideoFrame;
 struct PS5VRState;
 
 // Presents CPU-painted page buffers and hole-punch video on the TV through
-// ps5-opengl: one EGL window surface (a second one fails with EGL_BAD_ALLOC
-// on 13.60, Spike 9) and one desktop GL 4.6 core context, both owned by a
-// render thread, so neither the swap (paced to vsync) nor copies block the
-// UI main loop.
+// WebKit's ANGLE (OpenGL ES on Vulkan, over RADV): one EGL window surface and
+// one context, both owned by a render thread, so neither the swap (paced to
+// vsync) nor copies block the UI main loop. (Until 2026-12-06 there was also
+// a build on ps5-opengl, desktop GL 4.6, where a second window surface
+// failed with EGL_BAD_ALLOC on 13.60, Spike 9.)
 //
 // Each frame, back to front: the videos (YUV frames from PS5VideoServer,
 // converted to RGBA on the GPU, at the rectangles the page punched), the
@@ -45,8 +46,8 @@ struct PS5VRState;
 //
 // The page lives in a persistent, coherent GL buffer that the shader reads
 // directly, so a page update is a memcpy of the damaged rows (~1 ms for a
-// full 1080p page) instead of glTexSubImage2D (34 ms: ps5-opengl tiles on
-// the CPU at ~210 MB/s). /data/ps5webkit/page-texture selects the old
+// full 1080p page) instead of glTexSubImage2D (34 ms when measured on
+// ps5-opengl, which tiled on the CPU at ~210 MB/s). /data/ps5webkit/page-texture selects the old
 // texture path.
 //
 // "View in VR" (PS5RendererVR.cpp): the render thread can also drive the
@@ -183,9 +184,7 @@ private:
     static void* threadEntry(void*);
     void threadMain();
     bool initializeGL(char* error, unsigned errorSize);
-#if PS5WK_GPU_RADV
     bool initializeANGLE(void*& display, void*& config, void*& surface, void*& context, char* error, unsigned errorSize); // EGL handles
-#endif
     bool createPrograms(char* error, unsigned errorSize);
     void renderFrame();
     void copyPage();
@@ -269,7 +268,6 @@ private:
     PageJob m_job;
     PS5PerfOverlay* m_perf { nullptr };
     bool m_perfOn { false };
-#if PS5WK_GPU_RADV
     // The overlay's GPU time (PS5Renderer.cpp, beginGPUTimer).
     static constexpr unsigned kGPUTimers = 4;
     unsigned m_gpuTimers[kGPUTimers] { };
@@ -279,7 +277,6 @@ private:
     bool beginGPUTimer();
     void endGPUTimer();
     void collectGPUTimers();
-#endif
     uint64_t m_videoFramesConverted { 0 };
     bool m_drawPointer { false };
     double m_drawPointerX { 0 }, m_drawPointerY { 0 };
@@ -408,7 +405,7 @@ private:
     } m_thumbnails;
     PS5VRState* m_vr { nullptr }; // render thread
 
-    // The system's splash screen (GPU=radv: ps5-opengl hides its own): up
+    // The system's splash screen: up
     // until a frame with a page or the application's picture in it has been
     // shown, or the deadline (hideSplashWhenDue). Render thread.
     bool m_splashUp { false };

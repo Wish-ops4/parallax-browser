@@ -1,0 +1,1393 @@
+diff --git a/Source/ThirdParty/ANGLE/PlatformWPE.cmake b/Source/ThirdParty/ANGLE/PlatformWPE.cmake
+index a51736450a..5d0fc3da14 100644
+--- a/Source/ThirdParty/ANGLE/PlatformWPE.cmake
++++ b/Source/ThirdParty/ANGLE/PlatformWPE.cmake
+@@ -18,9 +18,9 @@ if (USE_OPENGL)
+ endif ()
+ 
+ if (PS5WK_GPU_RADV)
+-    # GPU=radv (ps5webkit HANDOVER-radv.md Phase 5): the Vulkan backend only.
+-    # The title has no native GL driver (ps5-opengl left the build), so the
+-    # GL backend, which would load one through EGL, isn't built.
++    # PS5 (ps5webkit HANDOVER-radv.md Phase 5): the Vulkan backend only. The
++    # title has no native GL driver, so the GL backend, which would load one
++    # through EGL, isn't built.
+     list(APPEND ANGLE_SOURCES
+         ${angle_system_utils_sources_linux}
+         ${angle_system_utils_sources_posix}
+@@ -64,7 +64,7 @@ elseif (USE_ANGLE_EGL OR ENABLE_WEBGL)
+ endif ()
+ 
+ if (PS5WK_GPU_RADV)
+-    # GPU=radv (ps5webkit HANDOVER-radv.md Phase 2, spikes/15-radv-only): the
++    # PS5 (ps5webkit HANDOVER-radv.md Phase 2, spikes/15-radv-only): the
+     # Vulkan backend on RADV (linked into the title), with ANGLE's "simple"
+     # display (VK_KHR_display on VideoOut). The title's compositor, WebGL and
+     # WebGPU's GL side all use EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE. Source lists as spike 15a's build
+diff --git a/Source/ThirdParty/ANGLE/src/libANGLE/renderer/gl/ps5/PS5ExternalTexture.cpp b/Source/ThirdParty/ANGLE/src/libANGLE/renderer/gl/ps5/PS5ExternalTexture.cpp
+index a7a012255b..1a8d0624e4 100644
+--- a/Source/ThirdParty/ANGLE/src/libANGLE/renderer/gl/ps5/PS5ExternalTexture.cpp
++++ b/Source/ThirdParty/ANGLE/src/libANGLE/renderer/gl/ps5/PS5ExternalTexture.cpp
+@@ -1,9 +1,10 @@
+ //
+ // PS5 (Parallax Browser, spikes/11-webgl M3): a 2D texture whose contents
+ // are written outside ANGLE. The title copies hardware-decoded video frames
+-// into WebGL textures with ps5-opengl directly (WebKit's
+-// RemoteGraphicsContextGLPS5.cpp), into the texture's native object, which
+-// this returns. Without the initialized mark, robust resource init would
++// into WebGL textures (WebKit's RemoteGraphicsContextGLPS5.cpp): through
++// ANGLE itself on the title's Vulkan display, below (with ps5-opengl, the
++// retired build's driver, into the texture's native object, which the GL
++// backend's branch returns). Without the initialized mark, robust resource init would
+ // clear the copied frame at the texture's first use.
+ //
+ 
+@@ -98,7 +99,7 @@ extern "C" ANGLE_EXPORT GLuint GL_APIENTRY ANGLE_PS5PrepareExternalTexture2D(GLu
+             angle::Result::Continue)
+             return 0;
+     }
+-    // GPU=radv (ps5webkit): on a Vulkan display the copy goes through ANGLE
++    // ps5webkit: on a Vulkan display the copy goes through ANGLE
+     // itself, in the compositor's share group, so the name is the texture.
+     if (context->getDisplay()->getAttributeMap().get(EGL_PLATFORM_ANGLE_TYPE_ANGLE, 0) ==
+         EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE)
+@@ -108,6 +109,6 @@ extern "C" ANGLE_EXPORT GLuint GL_APIENTRY ANGLE_PS5PrepareExternalTexture2D(GLu
+ #if defined(ANGLE_ENABLE_OPENGL)
+     return rx::GetImplAs<rx::TextureGL>(texture)->getTextureID();
+ #else
+-    return 0; // GPU=radv builds have no GL backend
++    return 0; // the PS5's ANGLE has no GL backend
+ #endif
+ }
+diff --git a/Source/WebCore/Modules/WebGPU/GPUQueue.cpp b/Source/WebCore/Modules/WebGPU/GPUQueue.cpp
+index 5d9e076652..e535423838 100644
+--- a/Source/WebCore/Modules/WebGPU/GPUQueue.cpp
++++ b/Source/WebCore/Modules/WebGPU/GPUQueue.cpp
+@@ -1540,7 +1540,7 @@ ExceptionOr<void> GPUQueue::copyExternalImageToTexture(ScriptExecutionContext& c
+     }
+ 
+ #if USE(DAWN) && ENABLE(VIDEO)
+-    // PS5, GPU=radv: a hardware-decoded video's frame is copied in the title, on the GPU, and no
++    // PS5: a hardware-decoded video's frame is copied in the title, on the GPU, and no
+     // pixels come here. Copies of one video within a task are of one frame (the current playback
+     // position doesn't change within a task): they carry the task's token, which ends at the end
+     // of its microtask checkpoint, and the GPU process copies a stream's frame once per token. The queue says false where it cannot (the pixel way below); the formats
+diff --git a/Source/WebCore/Modules/WebGPU/Implementation/WebGPUCompositorIntegrationImpl.h b/Source/WebCore/Modules/WebGPU/Implementation/WebGPUCompositorIntegrationImpl.h
+index a48e8a8c15..e611eb1cda 100644
+--- a/Source/WebCore/Modules/WebGPU/Implementation/WebGPUCompositorIntegrationImpl.h
++++ b/Source/WebCore/Modules/WebGPU/Implementation/WebGPUCompositorIntegrationImpl.h
+@@ -81,7 +81,7 @@ public:
+     // RemoteCompositorIntegration: the title's WC scene). Called on the implementation's thread.
+     void setFrameSink(FrameSink&& sink) { m_frameSink = WTF::move(sink); }
+     void frameWasPresented(uint32_t frameIndex, std::span<const uint8_t>, uint32_t width, uint32_t height, ::WebGPU::TextureFormat, ::WebGPU::CanvasAlphaMode);
+-    // PS5, GPU=radv: the same, for frames in images shared with the compositor
++    // PS5: the same, for frames in images shared with the compositor
+     // (::WebGPU::PresentationContextDescriptor::acquireSharedImage, presentSharedImage). Without
+     // one the frames go as pixels.
+     struct SharedImageSink {
+diff --git a/Source/WebCore/Modules/WebGPU/Implementation/WebGPUCompositorIntegrationImplDawn.cpp b/Source/WebCore/Modules/WebGPU/Implementation/WebGPUCompositorIntegrationImplDawn.cpp
+index fbe0eb7fb4..0da88045c1 100644
+--- a/Source/WebCore/Modules/WebGPU/Implementation/WebGPUCompositorIntegrationImplDawn.cpp
++++ b/Source/WebCore/Modules/WebGPU/Implementation/WebGPUCompositorIntegrationImplDawn.cpp
+@@ -27,7 +27,7 @@
+ #include "WebGPUCompositorIntegrationImpl.h"
+ 
+ // The compositor integration of a WebGPU canvas where the implementation shares no textures with
+-// the compositor (PS5: Dawn on RADV, the compositor on ps5-opengl). The implementation's
++// the compositor (PS5, when the sink has no shared images; with the retired ps5-opengl build, always). The implementation's
+ // presentation context hands each presented frame over as pixels (WebGPU::PresentationContextDescriptor);
+ // this passes them to the frame sink, which shows them and keeps the newest for readback.
+ #if HAVE(WEBGPU_IMPLEMENTATION) && USE(DAWN)
+diff --git a/Source/WebCore/Modules/WebGPU/Implementation/WebGPUImpl.cpp b/Source/WebCore/Modules/WebGPU/Implementation/WebGPUImpl.cpp
+index 6ac9a3d75b..3b53ee2ce7 100644
+--- a/Source/WebCore/Modules/WebGPU/Implementation/WebGPUImpl.cpp
++++ b/Source/WebCore/Modules/WebGPU/Implementation/WebGPUImpl.cpp
+@@ -86,7 +86,7 @@ RefPtr<WebGPU::PresentationContext> WebGPUIntegrationImpl::createPresentationCon
+             if (RefPtr integration = weakIntegration.get())
+                 integration->frameWasPresented(frameIndex, pixels, width, height, format, alphaMode);
+         },
+-        // PS5, GPU=radv: frames in images shared with the compositor, when the sink has them.
++        // PS5: frames in images shared with the compositor, when the sink has them.
+         .acquireSharedImage = [weakIntegration = WeakPtr { compositorIntegration.get() }](uint32_t width, uint32_t height, WebGPU::TextureFormat format) -> RefPtr<WebGPU::PS5SharedImage> {
+             if (RefPtr integration = weakIntegration.get())
+                 return integration->acquireSharedImage(width, height, format);
+diff --git a/Source/WebCore/html/canvas/GPUCanvasContextPS5.h b/Source/WebCore/html/canvas/GPUCanvasContextPS5.h
+index dede253422..9bc64446d3 100644
+--- a/Source/WebCore/html/canvas/GPUCanvasContextPS5.h
++++ b/Source/WebCore/html/canvas/GPUCanvasContextPS5.h
+@@ -26,7 +26,8 @@ namespace WebCore {
+ class Document;
+ 
+ // The canvas context where the WebGPU implementation shares no textures with the compositor
+-// (Dawn on RADV in the title, the compositor on ps5-opengl).
++// (in the title, when the frame sink has no images shared with the compositor; written for the
++// retired ps5-opengl build, whose compositor shared nothing with Dawn).
+ //
+ // - One render buffer, index 0. Its size travels in the canvas configuration, so a canvas whose
+ //   size changes is unconfigured and configured again with the same configuration.
+diff --git a/Source/WebCore/platform/graphics/PlatformDisplay.h b/Source/WebCore/platform/graphics/PlatformDisplay.h
+index c68f6f2e55..9247d0b91e 100644
+--- a/Source/WebCore/platform/graphics/PlatformDisplay.h
++++ b/Source/WebCore/platform/graphics/PlatformDisplay.h
+@@ -95,7 +95,7 @@ public:
+     // share group, so WebGL's textures are the compositor's (WebKit's
+     // PS5GPUProcessInTitle.cpp). Before anything asks for one.
+     WEBCORE_EXPORT void setSharingGLContext(std::unique_ptr<GLContext>&&);
+-    // GPU=radv (ps5webkit HANDOVER-radv.md, Phase 3): the compositor renders
++    // ps5webkit HANDOVER-radv.md, Phase 3: the compositor renders
+     // on ANGLE (Vulkan), so this display is ANGLE's own. WebGL's contexts are
+     // made on it and share with the sharing context directly, as on Windows,
+     // instead of wrapping a native context (EGL_EXTERNAL_CONTEXT_ANGLE).
+diff --git a/Source/WebCore/platform/graphics/angle/PlatformDisplayANGLE.cpp b/Source/WebCore/platform/graphics/angle/PlatformDisplayANGLE.cpp
+index 0aa67dd8dd..5f5eeed759 100644
+--- a/Source/WebCore/platform/graphics/angle/PlatformDisplayANGLE.cpp
++++ b/Source/WebCore/platform/graphics/angle/PlatformDisplayANGLE.cpp
+@@ -49,9 +49,9 @@ EGLDisplay PlatformDisplay::angleEGLDisplay() const
+     Vector<EGLint> displayAttributes {
+         EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_OPENGLES_ANGLE,
+ #if defined(PS5_PAYLOAD_SDK)
+-        // No native platform type: ANGLE then opens ps5-opengl's default
+-        // display with eglGetDisplay (spikes/11-webgl), which has no
+-        // eglGetPlatformDisplay.
++        // No native platform type: ANGLE's GL backend then opened the native
++        // default display with eglGetDisplay (spikes/11-webgl; ps5-opengl,
++        // the retired build's driver, has no eglGetPlatformDisplay).
+         EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_EGL_ANGLE,
+ #elif !OS(ANDROID)
+         EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_EGL_ANGLE,
+diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
+index 2376ed547e..47efe45b50 100644
+--- a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
++++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
+@@ -328,8 +328,8 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+     eglContextAttributes.append(EGL_FALSE);
+ #if USE(COORDINATED_GRAPHICS)
+     // Only where the display has it (ANGLE's GL backend): asking for it on
+-    // a display without it fails the context (EGL_BAD_ATTRIBUTE; the PS5's
+-    // GPU=radv build, ANGLE on Vulkan).
++    // a display without it fails the context (EGL_BAD_ATTRIBUTE; the PS5,
++    // ANGLE on Vulkan).
+     if (GLContext::isExtensionSupported(displayExtensions, "EGL_ANGLE_context_virtualization")) {
+         eglContextAttributes.append(EGL_CONTEXT_VIRTUALIZATION_GROUP_ANGLE);
+         eglContextAttributes.append(0);
+diff --git a/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.cpp b/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.cpp
+index dd50c48f26..8278db5890 100644
+--- a/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.cpp
++++ b/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.cpp
+@@ -34,8 +34,10 @@ namespace WebCore {
+ std::unique_ptr<PlatformDisplaySurfaceless> PlatformDisplaySurfaceless::create()
+ {
+ #if defined(PS5_PAYLOAD_SDK)
+-    // PS5 (the title, for WebGL): ps5-opengl's EGL 1.4 has no platform
+-    // displays, and its default display is surfaceless.
++    // PS5 (the title, for WebGL without the GPU compositor,
++    // PS5GPUProcessInTitle.cpp): the default display, surfaceless (written
++    // for ps5-opengl's EGL 1.4, the retired build's, which has no platform
++    // displays).
+     if (auto glDisplay = GLDisplay::create(eglGetDisplay(EGL_DEFAULT_DISPLAY)))
+         return std::unique_ptr<PlatformDisplaySurfaceless>(new PlatformDisplaySurfaceless(glDisplay.releaseNonNull()));
+     WTFLogAlways("Could not open the default EGL display: %s", GLContext::lastErrorString());
+diff --git a/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.h b/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.h
+index 1fc4559bfb..d41f783d1b 100644
+--- a/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.h
++++ b/Source/WebCore/platform/graphics/egl/PlatformDisplaySurfaceless.h
+@@ -33,7 +33,7 @@ class PlatformDisplaySurfaceless final : public PlatformDisplay {
+ public:
+     static std::unique_ptr<PlatformDisplaySurfaceless> create();
+ #if defined(PS5_PAYLOAD_SDK)
+-    // GPU=radv: on the compositor's display (ANGLE's), PlatformDisplay::setDisplayIsANGLE.
++    // On the compositor's display (ANGLE's), PlatformDisplay::setDisplayIsANGLE.
+     WEBCORE_EXPORT static std::unique_ptr<PlatformDisplaySurfaceless> create(Ref<GLDisplay>&&);
+ #endif
+ 
+diff --git a/Source/WebGPU/WebGPUCpp.h b/Source/WebGPU/WebGPUCpp.h
+index 981ae5ebbd..e23f4222fe 100644
+--- a/Source/WebGPU/WebGPUCpp.h
++++ b/Source/WebGPU/WebGPUCpp.h
+@@ -882,7 +882,7 @@ struct PresentationContextDescriptor {
+     Function<void(Function<void(std::span<const IOSurfaceRef>)>&&, Function<void(CompletionHandler<void()>&&)>&&)> registerCompositorIntegration;
+ };
+ #elif USE(DAWN)
+-// PS5, GPU=radv (HANDOVER-radv.md Phase 4; spikes/15-radv-only 15e): an image of the title's
++// PS5 (HANDOVER-radv.md Phase 4; spikes/15-radv-only 15e): an image of the title's
+ // compositor device (ANGLE's VkDevice on RADV), in memory whose CPU address is its GPU address,
+ // which Dawn aliases with an image of its own: a video frame comes in, or a canvas frame goes
+ // out, with no copy through the CPU. Each side hands the image over after a CPU wait for its own
+@@ -913,7 +913,7 @@ struct PresentationContextDescriptor {
+     // rows (bytesPerRow = width * 4 for the 8-bit formats, width * 8 for RGBA16Float), top row
+     // first, in `format`. The span is borrowed for the call.
+     Function<void(uint32_t frameIndex, std::span<const uint8_t>, uint32_t width, uint32_t height, TextureFormat, CanvasAlphaMode)> presentFrame;
+-    // PS5, GPU=radv: when given, a presented frame of an 8-bit format is copied on the GPU into a
++    // PS5: when given, a presented frame of an 8-bit format is copied on the GPU into a
+     // shared image of its size and format (Rgba8unorm or Bgra8unorm) that acquireSharedImage gives;
+     // null: none is free now, and the frame is dropped. presentSharedImage is called once for each
+     // image acquired, on the instance's thread: once the copy is done, with the VkImageLayout the
+@@ -1484,7 +1484,7 @@ public:
+     // picture's top (the title reads its decoded frames back: PS5WebGPUVideoRead.cpp).
+     virtual RefPtr<ExternalTexture> ps5ImportExternalTexture(std::span<const uint8_t>, uint32_t, uint32_t) { return nullptr; }
+ #if USE(DAWN)
+-    // PS5, GPU=radv: an external texture showing a shared image the title filled (a video frame,
++    // PS5: an external texture showing a shared image the title filled (a video frame,
+     // RGBA8, row 0 the picture's top) and left in `vkLayout` (a VkImageLayout), after waiting for
+     // its GPU. `released` is called once, on the instance's thread, when Dawn is done with it (the
+     // external texture was destroyed and the work submitted until then has finished, or the
+@@ -1635,13 +1635,13 @@ public:
+     // (MediaPlayerPrivate::ps5VideoStreamKey()) as RGBA8 rows from the picture's top. False: no
+     // frame. Only the WebProcess's proxy has it: the frames are the title's.
+     virtual bool ps5ReadVideoStreamFrame(uint64_t, Vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }
+-    // PS5, GPU=radv: copyExternalImageToTexture from the newest frame of one of the title's video
++    // PS5: copyExternalImageToTexture from the newest frame of one of the title's video
+     // streams, on the GPU (no pixels come to the WebProcess). The WebProcess's proxy sends it to
+     // the title, which does the copy (below) or, with no frame, leaves the destination as it was,
+     // as the pixel way does. The frame is scaled to the element's video size (videoWidth x
+     // videoHeight) where it was decoded at another. False: this queue cannot (the pixel way then).
+     virtual bool ps5CopyVideoStreamFrameToTexture(uint64_t, uint64_t /* taskToken */, uint32_t /* videoWidth */, uint32_t /* videoHeight */, const TexelCopyTextureInfo&, const Extent3D&, bool /* flipY */) { return false; }
+-    // PS5, GPU=radv, in the title: the copy, from a shared image the title filled with the frame
++    // PS5, in the title: the copy, from a shared image the title filled with the frame
+     // (RGBA8, row 0 the picture's top) and left in `vkLayout`, with Dawn's CopyTextureForBrowser.
+     // True when it was recorded: `released` is then called as for Device::ps5ImportSharedImage.
+     // False: nothing was recorded, and `released` is not called.
+diff --git a/Source/WebGPU/WebGPUDawn/CMakeLists.txt b/Source/WebGPU/WebGPUDawn/CMakeLists.txt
+index d70ba00447..2e573acdb7 100644
+--- a/Source/WebGPU/WebGPUDawn/CMakeLists.txt
++++ b/Source/WebGPU/WebGPUDawn/CMakeLists.txt
+@@ -8,8 +8,8 @@ if (NOT PS5_WPE_SYSROOT)
+     message(FATAL_ERROR "WebGPUDawn needs PS5_WPE_SYSROOT, where Dawn is installed")
+ endif ()
+ 
+-# GPU=radv: the Dawn of port/deps/build.sh dawn-radv, in a prefix of its own (its host-pointer
+-# textures, dawn/native/PS5HostPointerTexture.h); the release builds keep the sysroot's.
++# PS5 (ps5webkit port/webkit/build.sh): the Dawn of port/deps/build.sh dawn-radv, in a prefix
++# of its own (its host-pointer textures, dawn/native/PS5HostPointerTexture.h).
+ if (PS5WK_GPU_RADV)
+     if (NOT PS5WK_DAWN_ROOT OR NOT EXISTS "${PS5WK_DAWN_ROOT}/include/dawn/native/PS5HostPointerTexture.h")
+         message(FATAL_ERROR "PS5WK_GPU_RADV needs PS5WK_DAWN_ROOT, a Dawn from port/deps/build.sh dawn-radv")
+@@ -75,7 +75,6 @@ target_compile_definitions(WebGPUDawn PRIVATE
+ if (PS5WK_GPU_RADV)
+     # <vulkan/vulkan.h> for PS5HostPointerTexture.h: RADV's.
+     target_include_directories(WebGPUDawn SYSTEM PRIVATE "${PS5WK_VULKAN_INCLUDE}")
+-    target_compile_definitions(WebGPUDawn PRIVATE PS5WK_GPU_RADV=1)
+ endif ()
+ 
+ # WTF and bmalloc headers come with WebKit::WTF. Whatever links WebGPUDawn links Dawn after it.
+diff --git a/Source/WebGPU/WebGPUDawn/Device.cpp b/Source/WebGPU/WebGPUDawn/Device.cpp
+index beea3af506..6d28a9c5a8 100644
+--- a/Source/WebGPU/WebGPUDawn/Device.cpp
++++ b/Source/WebGPU/WebGPUDawn/Device.cpp
+@@ -32,9 +32,7 @@
+ #include "Queue.h"
+ #include "XRBinding.h"
+ 
+-#if PS5WK_GPU_RADV
+ #include <dawn/native/PS5HostPointerTexture.h>
+-#endif
+ 
+ namespace WebGPU::Dawn {
+ 
+@@ -71,9 +69,7 @@ RefPtr<DeviceImpl> DeviceImpl::create(const wgpu::Adapter& adapter, InstanceImpl
+         return nullptr;
+     }
+     Ref result = adoptRef(*new DeviceImpl(WTF::move(device), instance, WTF::move(callbackState)));
+-#if PS5WK_GPU_RADV
+     result->m_queue->setDevice(result.get());
+-#endif
+     return result;
+ }
+ 
+@@ -333,7 +329,6 @@ RefPtr<ExternalTexture> DeviceImpl::ps5ImportExternalTexture(std::span<const uin
+     return ExternalTextureImpl::create(WTF::move(externalTexture), WTF::move(texture), WTF::move(*charge));
+ }
+ 
+-#if PS5WK_GPU_RADV
+ // How many aliases a device keeps: a canvas's few images and a video's few, for some of each.
+ static constexpr size_t maximumSharedImageAliases = 16;
+ 
+@@ -436,6 +431,5 @@ RefPtr<ExternalTexture> DeviceImpl::ps5ImportSharedImage(PS5SharedImage& image,
+         protectedThis->ps5EndSharedImageAccess(alias, WTF::move(released));
+     });
+ }
+-#endif
+ 
+ } // namespace WebGPU::Dawn
+diff --git a/Source/WebGPU/WebGPUDawn/Device.h b/Source/WebGPU/WebGPUDawn/Device.h
+index 7db24a40c4..095f970b35 100644
+--- a/Source/WebGPU/WebGPUDawn/Device.h
++++ b/Source/WebGPU/WebGPUDawn/Device.h
+@@ -52,7 +52,6 @@ public:
+     RefPtr<Buffer> createBuffer(const BufferDescriptor&) final;
+     RefPtr<Texture> createTexture(const TextureDescriptor&) final;
+     RefPtr<ExternalTexture> ps5ImportExternalTexture(std::span<const uint8_t> rgba, uint32_t width, uint32_t height) final;
+-#if PS5WK_GPU_RADV
+     RefPtr<ExternalTexture> ps5ImportSharedImage(PS5SharedImage&, uint32_t vkLayout, Function<void(uint32_t vkLayout)>&& released) final;
+     // Dawn's alias of a shared image (dawn/native/PS5HostPointerTexture.h): made the first time,
+     // then kept for the image's next frames. Null when it cannot be made (logged once).
+@@ -61,7 +60,6 @@ public:
+     // left in once the GPU has finished it (or the device went). On the instance's thread.
+     // Returns the layout the image is left in (as `done` gets it).
+     uint32_t ps5EndSharedImageAccess(const wgpu::Texture& alias, Function<void(uint32_t vkLayout)>&& done);
+-#endif
+     RefPtr<Sampler> createSampler(const SamplerDescriptor&) final;
+     RefPtr<BindGroupLayout> createBindGroupLayout(const BindGroupLayoutDescriptor&) final;
+     RefPtr<PipelineLayout> createPipelineLayout(const PipelineLayoutDescriptor&) final;
+@@ -140,7 +138,6 @@ private:
+     std::optional<LostInfo> m_lostInfo;
+     bool m_isLost { false };
+ 
+-#if PS5WK_GPU_RADV
+     struct SharedImageAlias {
+         uint64_t identifier;
+         wgpu::Texture texture;
+@@ -150,7 +147,6 @@ private:
+     // of the memory: the memory is ANGLE's).
+     Vector<SharedImageAlias> m_sharedImageAliases;
+     bool m_loggedSharedImageFailure { false };
+-#endif
+ };
+ 
+ inline DeviceImpl& fromAPI(Device& device)
+diff --git a/Source/WebGPU/WebGPUDawn/ExternalTexture.cpp b/Source/WebGPU/WebGPUDawn/ExternalTexture.cpp
+index 21cb577e75..e37e9445ae 100644
+--- a/Source/WebGPU/WebGPUDawn/ExternalTexture.cpp
++++ b/Source/WebGPU/WebGPUDawn/ExternalTexture.cpp
+@@ -42,20 +42,16 @@ void ExternalTextureImpl::destroy()
+     if (m_texture)
+         m_texture.Destroy();
+     m_charge = { };
+-#if PS5WK_GPU_RADV
+     // Not the shared image's alias, which stays with the device: Dawn's work on it is submitted,
+     // and the image is given back once it has finished.
+     if (auto ended = std::exchange(m_ended, nullptr))
+         ended();
+-#endif
+ }
+ 
+-#if PS5WK_GPU_RADV
+ ExternalTextureImpl::~ExternalTextureImpl()
+ {
+     destroy();
+ }
+-#endif
+ 
+ void ExternalTextureImpl::undestroy()
+ {
+diff --git a/Source/WebGPU/WebGPUDawn/ExternalTexture.h b/Source/WebGPU/WebGPUDawn/ExternalTexture.h
+index 2bdfe419d2..4199d7492f 100644
+--- a/Source/WebGPU/WebGPUDawn/ExternalTexture.h
++++ b/Source/WebGPU/WebGPUDawn/ExternalTexture.h
+@@ -52,8 +52,7 @@ public:
+         return result;
+     }
+ 
+-#if PS5WK_GPU_RADV
+-    // GPU=radv: a shared image's frame (DeviceImpl::ps5ImportSharedImage). The texture is Dawn's
++    // A shared image's frame (DeviceImpl::ps5ImportSharedImage). The texture is Dawn's
+     // alias of the image, which the device keeps for the next frames; `ended` runs once, when
+     // this is destroyed (or goes without being destroyed), and gives the image back.
+     static Ref<ExternalTextureImpl> createShared(wgpu::ExternalTexture&& externalTexture, Function<void()>&& ended)
+@@ -64,7 +63,6 @@ public:
+         return result;
+     }
+     ~ExternalTextureImpl();
+-#endif
+ 
+     const wgpu::ExternalTexture& dawnExternalTexture() const { return m_externalTexture; }
+ 
+@@ -79,9 +77,7 @@ private:
+     wgpu::ExternalTexture m_externalTexture;
+     wgpu::Texture m_texture;
+     MemoryCharge m_charge;
+-#if PS5WK_GPU_RADV
+     Function<void()> m_ended;
+-#endif
+     bool m_destroyed { false };
+ };
+ 
+diff --git a/Source/WebGPU/WebGPUDawn/PresentationContext.cpp b/Source/WebGPU/WebGPUDawn/PresentationContext.cpp
+index e08bc5978c..9c285da7e5 100644
+--- a/Source/WebGPU/WebGPUDawn/PresentationContext.cpp
++++ b/Source/WebGPU/WebGPUDawn/PresentationContext.cpp
+@@ -30,13 +30,11 @@
+ #include "Texture.h"
+ #include <wtf/StdLibExtras.h>
+ 
+-#if PS5WK_GPU_RADV
+ #include <dawn/native/PS5HostPointerTexture.h>
+ 
+ #if defined(PS5_PAYLOAD_SDK)
+ #include "PS5WKDebugBuild.h" // the callback latency log: development builds only
+ #endif
+-#endif
+ 
+ namespace WebGPU::Dawn {
+ 
+@@ -49,14 +47,12 @@ Ref<PresentationContextImpl> PresentationContextImpl::create(const PresentationC
+     // is for, and a WTF::Function cannot be copied. The callers build the descriptor for the call.
+     auto& mutableDescriptor = const_cast<PresentationContextDescriptor&>(descriptor);
+     Ref context = adoptRef(*new PresentationContextImpl(WTF::move(mutableDescriptor.presentFrame), instance));
+-#if PS5WK_GPU_RADV
+     if (mutableDescriptor.acquireSharedImage && mutableDescriptor.presentSharedImage) {
+         Ref sink = adoptRef(*new SharedImageSink);
+         sink->acquire = WTF::move(mutableDescriptor.acquireSharedImage);
+         sink->present = WTF::move(mutableDescriptor.presentSharedImage);
+         context->m_sharedImageSink = WTF::move(sink);
+     }
+-#endif
+     return context;
+ }
+ 
+@@ -280,10 +276,8 @@ void PresentationContextImpl::present(uint32_t frameIndex)
+     if (!texture)
+         return;
+ 
+-#if PS5WK_GPU_RADV
+     if (m_sharedImageSink && presentWithSharedImage(frameIndex, *texture))
+         return;
+-#endif
+ 
+     // The copy is submitted now, so that it is of the frame as it is presented. It goes to the
+     // buffer that is not being mapped. When that buffer already has a frame that waits for the
+@@ -413,7 +407,6 @@ void PresentationContextImpl::readPixels(uint32_t bufferIndex, CompletionHandler
+     });
+ }
+ 
+-#if PS5WK_GPU_RADV
+ bool PresentationContextImpl::presentWithSharedImage(uint32_t frameIndex, TextureImpl& texture)
+ {
+     auto& configuration = *m_configuration;
+@@ -473,6 +466,5 @@ bool PresentationContextImpl::presentWithSharedImage(uint32_t frameIndex, Textur
+     });
+     return true;
+ }
+-#endif
+ 
+ } // namespace WebGPU::Dawn
+diff --git a/Source/WebGPU/WebGPUDawn/PresentationContext.h b/Source/WebGPU/WebGPUDawn/PresentationContext.h
+index bdb4579a03..283d6fccd9 100644
+--- a/Source/WebGPU/WebGPUDawn/PresentationContext.h
++++ b/Source/WebGPU/WebGPUDawn/PresentationContext.h
+@@ -75,21 +75,17 @@ public:
+ private:
+     using PresentFrameFunction = Function<void(uint32_t frameIndex, std::span<const uint8_t>, uint32_t width, uint32_t height, TextureFormat, CanvasAlphaMode)>;
+ 
+-#if PS5WK_GPU_RADV
+-    // GPU=radv: frames go to the compositor in shared images (PresentationContextDescriptor).
++    // Frames go to the compositor in shared images (PresentationContextDescriptor).
+     // Held by the frames on their way too, so that the last one finds it after this is gone.
+     struct SharedImageSink : public ThreadSafeRefCounted<SharedImageSink> {
+         Function<RefPtr<PS5SharedImage>(uint32_t width, uint32_t height, TextureFormat)> acquire;
+         Function<void(uint32_t frameIndex, Ref<PS5SharedImage>&&, std::optional<uint32_t> vkLayout, CanvasAlphaMode)> present;
+     };
+-#endif
+ 
+     PresentationContextImpl(PresentFrameFunction&&, InstanceImpl&);
+-#if PS5WK_GPU_RADV
+     // A copy of the frame into a shared image is on its way: true. False: the frame goes the
+     // pixel way.
+     bool presentWithSharedImage(uint32_t frameIndex, TextureImpl&);
+-#endif
+ 
+     // As many as the Web Process keeps textures for (RemotePresentationContextProxy::textureCount).
+     // A render buffer has a texture only once the canvas uses it.
+@@ -146,9 +142,7 @@ private:
+     std::optional<QueuedFrame> m_queuedFrame;
+     Vector<uint8_t> m_rowStorage;
+     Seconds m_lastFrameGPUCost { 0_s };
+-#if PS5WK_GPU_RADV
+     RefPtr<SharedImageSink> m_sharedImageSink;
+-#endif
+ };
+ 
+ } // namespace WebGPU::Dawn
+diff --git a/Source/WebGPU/WebGPUDawn/Queue.cpp b/Source/WebGPU/WebGPUDawn/Queue.cpp
+index 1998c1380e..e2a304db28 100644
+--- a/Source/WebGPU/WebGPUDawn/Queue.cpp
++++ b/Source/WebGPU/WebGPUDawn/Queue.cpp
+@@ -31,14 +31,12 @@
+ #include "Conversions.h"
+ #include "Texture.h"
+ 
+-#if PS5WK_GPU_RADV
+ #include "Device.h"
+ #include <dawn/native/PS5HostPointerTexture.h>
+ 
+ #if defined(PS5_PAYLOAD_SDK)
+ #include "PS5WKDebugBuild.h" // the callback latency log: development builds only
+ #endif
+-#endif
+ 
+ namespace WebGPU::Dawn {
+ 
+@@ -91,7 +89,6 @@ void QueueImpl::writeTexture(const TexelCopyTextureInfo& destination, std::span<
+     m_queue.WriteTexture(&dawnDestination, data.data(), data.size(), &dawnDataLayout, &dawnWriteSize);
+ }
+ 
+-#if PS5WK_GPU_RADV
+ // https://gpuweb.github.io/gpuweb/#dom-gpuqueue-copyexternalimagetotexture, for a video frame the
+ // title copied into a shared image on the GPU. Dawn's CopyTextureForBrowser converts it to the
+ // destination's format and flips it when asked; a video frame is opaque, so the alpha modes match.
+@@ -115,7 +112,6 @@ bool QueueImpl::ps5CopySharedImageToTexture(PS5SharedImage& image, uint32_t vkLa
+         *endLayout = layout;
+     return true;
+ }
+-#endif
+ 
+ void QueueImpl::setLabel(String&& label)
+ {
+diff --git a/Source/WebGPU/WebGPUDawn/Queue.h b/Source/WebGPU/WebGPUDawn/Queue.h
+index 98cb8281d2..04f2f4414b 100644
+--- a/Source/WebGPU/WebGPUDawn/Queue.h
++++ b/Source/WebGPU/WebGPUDawn/Queue.h
+@@ -44,11 +44,9 @@ public:
+     void onSubmittedWorkDone(CompletionHandler<void()>&&) final;
+     void writeBuffer(Buffer&, uint64_t bufferOffset, std::span<const uint8_t> data) final;
+     void writeTexture(const TexelCopyTextureInfo& destination, std::span<const uint8_t> data, const TexelCopyBufferLayout&, const Extent3D& writeSize) final;
+-#if PS5WK_GPU_RADV
+     bool ps5CopySharedImageToTexture(PS5SharedImage&, uint32_t vkLayout, const TexelCopyTextureInfo&, const Extent3D&, bool flipY, Function<void(uint32_t vkLayout)>&&, uint32_t* endLayout) final;
+     // The device whose queue this is (a DeviceImpl): its shared image aliases.
+     void setDevice(Device& device) { m_device = device; }
+-#endif
+     void setLabel(String&&) final;
+     bool isValid() const final { return !!m_queue; }
+ 
+@@ -63,9 +61,7 @@ private:
+ 
+     wgpu::Queue m_queue;
+     ThreadSafeWeakPtr<InstanceImpl> m_instance;
+-#if PS5WK_GPU_RADV
+     ThreadSafeWeakPtr<Device> m_device;
+-#endif
+ };
+ 
+ } // namespace WebGPU::Dawn
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.cpp
+index 777cbbe2ff..f361ca3684 100644
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.cpp
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.cpp
+@@ -37,10 +37,8 @@
+ #include "RemoteDeviceMessages.h"
+ #if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK)
+ #include "PS5WebGLLayers.h"
+-#if PS5WK_GPU_RADV
+ #include "PS5SharedImages.h"
+ #endif
+-#endif
+ #include "RemoteExternalTexture.h"
+ #include "RemoteGPU.h"
+ #include "RemoteMediaPlayerManagerProxy.h"
+@@ -91,17 +89,11 @@ RemoteDevice::RemoteDevice(GPUConnectionToWebProcess& gpuConnectionToWebProcess,
+     , m_gpuConnectionToWebProcess(gpuConnectionToWebProcess)
+     , m_gpu(gpu)
+ {
+-#if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK)
+-    PS5WebGLLayers::webGPUDeviceAdded();
+-#endif
+     m_streamConnection->startReceivingMessages(*this, Messages::RemoteDevice::messageReceiverName(), m_identifier.toUInt64());
+ }
+ 
+ RemoteDevice::~RemoteDevice()
+ {
+-#if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK)
+-    PS5WebGLLayers::webGPUDeviceRemoved();
+-#endif
+     // The device can outlive this receiver, so complete the callbacks that reply to the Web Process.
+     m_backing->resolveDeviceLostPromise({ });
+     m_backing->resolveUncapturedErrorEvent({ });
+@@ -460,8 +452,8 @@ void RemoteDevice::resolveDeviceLostPromise(CompletionHandler<void(::WebGPU::Dev
+ // names it from now on): without a frame of the stream yet, one black pixel.
+ void RemoteDevice::importExternalTextureFromVideoStreamPS5(uint64_t streamKey, WebGPUIdentifier identifier)
+ {
+-#if ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK) && PS5WK_GPU_RADV
+-    // GPU=radv: the frame is copied on the GPU into an image Dawn aliases (no readback), and the
++#if ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK)
++    // The frame is copied on the GPU into an image Dawn aliases (no readback), and the
+     // image is the stream's again once Dawn is done with it.
+     uint32_t vkLayout = 0;
+     if (RefPtr slot = PS5WebGLLayers::copyVideoFrameToSharedImage(streamKey, vkLayout)) {
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteQueue.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteQueue.cpp
+index fdf82cc621..c4df31f671 100644
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteQueue.cpp
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteQueue.cpp
+@@ -41,10 +41,8 @@
+ 
+ #if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK)
+ #include "PS5WebGLLayers.h"
+-#if PS5WK_GPU_RADV
+ #include "PS5SharedImages.h"
+ #endif
+-#endif
+ 
+ #if PLATFORM(COCOA) && ENABLE(VIDEO)
+ #include "GPUConnectionToWebProcess.h"
+@@ -84,7 +82,7 @@ RemoteQueue::RemoteQueue([[maybe_unused]] GPUConnectionToWebProcess& gpuConnecti
+     protect(m_streamConnection)->startReceivingMessages(*this, Messages::RemoteQueue::messageReceiverName(), m_identifier.toUInt64());
+ }
+ 
+-#if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK) && PS5WK_GPU_RADV
++#if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK)
+ // A frame copied into a shared image for copyExternalImageToTexture(video), with the page's task
+ // token (GPUQueue.cpp): later copies of the same stream at the same size with the same token come
+ // from this image, so the copies of one task are of one frame, whatever the title converted
+@@ -134,7 +132,7 @@ private:
+ 
+ RemoteQueue::~RemoteQueue()
+ {
+-#if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK) && PS5WK_GPU_RADV
++#if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK)
+     if (RefPtr copy = std::exchange(m_ps5VideoCopy, nullptr))
+         copy->letGo();
+ #endif
+@@ -354,14 +352,14 @@ void RemoteQueue::readVideoStreamFramePS5(uint64_t streamKey, CompletionHandler<
+     completionHandler(std::nullopt, 0, 0);
+ }
+ 
+-// PS5, GPU=radv: copyExternalImageToTexture(video) on the GPU: the frame is copied into an image
++// PS5: copyExternalImageToTexture(video) on the GPU: the frame is copied into an image
+ // Dawn aliases (no readback), scaled to the element's video size if it was decoded at another,
+ // and from there into the destination. With no frame, or one smaller than the copy (a size
+ // change between the page's call and this), the destination is left alone, as the pixel way
+ // leaves it with no frame.
+ void RemoteQueue::copyVideoStreamFrameToTexturePS5(uint64_t streamKey, uint64_t taskToken, uint32_t videoWidth, uint32_t videoHeight, const WebGPU::ImageCopyTexture& destination, const WebGPU::Extent3D& copySize, bool flipY)
+ {
+-#if ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK) && PS5WK_GPU_RADV
++#if ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK)
+     Ref objectHeap = m_objectHeap.get();
+     auto convertedDestination = objectHeap->convertFromBacking(destination);
+     if (!convertedDestination)
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteQueue.h b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteQueue.h
+index 5e3240f7ad..6f7806ffe5 100644
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteQueue.h
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteQueue.h
+@@ -153,7 +153,7 @@ private:
+ #if PLATFORM(COCOA) && ENABLE(VIDEO)
+     SharedVideoFrameReader m_sharedVideoFrameReader;
+ #endif
+-#if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK) && PS5WK_GPU_RADV
++#if USE(DAWN) && ENABLE(WEBGL) && USE(GRAPHICS_LAYER_WC) && defined(PS5_PAYLOAD_SDK)
+     // The video frame copied last for copyExternalImageToTexture, kept for the page's other
+     // copies of that stream in the same task (RemoteQueue.cpp).
+     struct PS5VideoCopy;
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/PS5SharedImages.cpp b/Source/WebKit/GPUProcess/graphics/ps5/PS5SharedImages.cpp
+index 322a7ed9cb..22f4df704f 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/PS5SharedImages.cpp
++++ b/Source/WebKit/GPUProcess/graphics/ps5/PS5SharedImages.cpp
+@@ -1,12 +1,12 @@
+ /*
+- * PS5, GPU=radv: images Dawn and the compositor share (PS5SharedImages.h).
++ * PS5: images Dawn and the compositor share (PS5SharedImages.h).
+  * Copyright (C) 2026 Parallax Browser contributors. BSD-2-Clause, as WebKit.
+  */
+ 
+ #include "config.h"
+ #include "PS5SharedImages.h"
+ 
+-#if ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(DAWN) && USE(GRAPHICS_LAYER_WC) && USE(COORDINATED_GRAPHICS) && defined(PS5_PAYLOAD_SDK) && PS5WK_GPU_RADV
++#if ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(DAWN) && USE(GRAPHICS_LAYER_WC) && USE(COORDINATED_GRAPHICS) && defined(PS5_PAYLOAD_SDK)
+ 
+ #include <WebCore/PlatformDisplay.h>
+ #include <epoxy/egl.h>
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/PS5SharedImages.h b/Source/WebKit/GPUProcess/graphics/ps5/PS5SharedImages.h
+index 5018355be2..61e38303af 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/PS5SharedImages.h
++++ b/Source/WebKit/GPUProcess/graphics/ps5/PS5SharedImages.h
+@@ -1,5 +1,5 @@
+ /*
+- * PS5, GPU=radv: images Dawn and the compositor share (HANDOVER-radv.md Phase 4).
++ * PS5: images Dawn and the compositor share (HANDOVER-radv.md Phase 4).
+  * Copyright (C) 2026 Parallax Browser contributors. BSD-2-Clause, as WebKit.
+  *
+  * The compositor (ANGLE on Vulkan) and Dawn are two VkDevices on one RADV in
+@@ -21,7 +21,7 @@
+ 
+ #pragma once
+ 
+-#if ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(DAWN) && USE(GRAPHICS_LAYER_WC) && USE(COORDINATED_GRAPHICS) && defined(PS5_PAYLOAD_SDK) && PS5WK_GPU_RADV
++#if ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(DAWN) && USE(GRAPHICS_LAYER_WC) && USE(COORDINATED_GRAPHICS) && defined(PS5_PAYLOAD_SDK)
+ 
+ #include <WebCore/WebGPUCppAPI.h>
+ #include <atomic>
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLLayers.cpp b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLLayers.cpp
+index e015fd58cd..59c81e5323 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLLayers.cpp
++++ b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLLayers.cpp
+@@ -8,7 +8,7 @@
+ #if USE(DAWN)
+ #include "PS5WebGPUCanvas.h"
+ #endif
+-#if USE(DAWN) && PS5WK_GPU_RADV
++#if USE(DAWN)
+ #include "PS5SharedImages.h"
+ #endif
+ 
+@@ -160,7 +160,7 @@ void collectGarbage()
+ #if USE(DAWN)
+     PS5WebGPUCanvas::trimSpareTextures();
+ #endif
+-#if USE(DAWN) && PS5WK_GPU_RADV
++#if USE(DAWN)
+     PS5SharedImages::collectGarbage();
+ #endif
+ }
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLLayers.h b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLLayers.h
+index e3f521392a..1dc66c6cda 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLLayers.h
++++ b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLLayers.h
+@@ -110,8 +110,8 @@ bool copyVideoFrameNative(uint64_t key, unsigned nativeTexture, bool flipY);
+ // RemoteGPU's work queue (PS5WebGPUVideoRead.cpp, WebGPU builds): the newest frame of the
+ // stream as RGBA8 rows from the picture's top. False: no frame.
+ bool readVideoFramePixels(uint64_t key, Vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
+-#if PS5WK_GPU_RADV && USE(DAWN)
+-// RemoteGPU's work queue (GPU=radv, PS5WebGPUVideoRead.cpp): the newest frame of the stream
++#if USE(DAWN)
++// RemoteGPU's work queue (PS5WebGPUVideoRead.cpp): the newest frame of the stream
+ // copied with GL into an image shared with Dawn (PS5SharedImages.h), GL's work on it finished.
+ // The image is the caller's (its state is Dawn) until the caller sets it Free again; `vkLayout`
+ // is the layout GL left it in. Null: no frame, or no image (the caller reads pixels instead).
+@@ -119,16 +119,8 @@ bool readVideoFramePixels(uint64_t key, Vector<uint8_t>& rgba, uint32_t& width,
+ // the image is that size and the frame is scaled into it; 0, 0: the decoded size.
+ RefPtr<PS5SharedImageSlot> copyVideoFrameToSharedImage(uint64_t key, uint32_t& vkLayout, uint32_t wantWidth = 0, uint32_t wantHeight = 0);
+ #endif
+-// eglBindAPI(EGL_OPENGL_ES_API) on this thread (ps5-opengl's EGL).
++// eglBindAPI(EGL_OPENGL_ES_API) on this thread.
+ void bindESAPI();
+-// glFlush of the native context current on this thread, if any (ps5-opengl): what ANGLE drew is
+-// submitted (PS5WebGLVideoCopy.cpp).
+-void flushNative();
+-// WebGPU devices alive in the GPU side (RemoteDevice). While there is one, RADV submits between
+-// WebGL's work, so WebGL's work queue takes the GPU submission lock around each batch and
+-// flushes before letting it go (RemoteGraphicsContextGLPS5.cpp; release review G2).
+-void webGPUDeviceAdded();
+-void webGPUDeviceRemoved();
+ 
+ } // namespace PS5WebGLLayers
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLVideoCopy.cpp b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLVideoCopy.cpp
+index 710c1e9958..96abca5273 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLVideoCopy.cpp
++++ b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGLVideoCopy.cpp
+@@ -1,7 +1,7 @@
+ /*
+  * PS5: the native half of WebGL's video textures (M3, PS5WebGLLayers.h).
+- * ps5-opengl's EGL and GL through epoxy; ANGLE's headers can't be in the
+- * same file (RemoteGraphicsContextGLPS5.cpp has the ANGLE half).
++ * EGL and GL through epoxy (ANGLE's, as everywhere in the title); ANGLE's
++ * headers can't be in the same file (RemoteGraphicsContextGLPS5.cpp has the ANGLE half).
+  */
+ 
+ #include "config.h"
+@@ -24,12 +24,6 @@ void bindESAPI()
+     eglBindAPI(EGL_OPENGL_ES_API);
+ }
+ 
+-void flushNative()
+-{
+-    if (eglGetCurrentContext() != EGL_NO_CONTEXT)
+-        glFlush();
+-}
+-
+ // A native ES context of the compositor's share group, current only for a
+ // copy (PS5Renderer::copyVideoFrame binds its own framebuffers), so ANGLE's
+ // native context keeps the state ANGLE thinks it has. WebGL's work queue only.
+@@ -46,7 +40,7 @@ static EGLContext copyContext()
+     return context.get() ? static_cast<EGLContext>(context.get()->platformContext()) : EGL_NO_CONTEXT;
+ }
+ 
+-// GPU=radv: WebGL's contexts are on the compositor's ANGLE display (the
++// WebGL's contexts are on the compositor's ANGLE display (the
+ // title's PS5GPUProcessInTitle.cpp), whose EGL version names ANGLE.
+ static bool currentDisplayIsANGLE()
+ {
+@@ -62,7 +56,7 @@ bool copyVideoFrameNative(uint64_t key, unsigned nativeTexture, bool flipY)
+ {
+     auto copy = copyVideoFrameFunction();
+     if (copy && eglGetCurrentContext() != EGL_NO_CONTEXT && currentDisplayIsANGLE()) {
+-        // GPU=radv: WebGL's own context is in the compositor's share group, so
++        // WebGL's own context is in the compositor's share group, so
+         // the copy runs in it. Making another ANGLE context current in the
+         // middle of WebGL's frame and back crashed ANGLE's Vulkan backend (its
+         // render pass commands lost their allocator; 2026-11-19). The copy
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUCanvas.cpp b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUCanvas.cpp
+index 19de610165..cd0347c797 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUCanvas.cpp
++++ b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUCanvas.cpp
+@@ -10,9 +10,7 @@
+ #if ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(DAWN) && USE(GRAPHICS_LAYER_WC) && USE(COORDINATED_GRAPHICS) && defined(PS5_PAYLOAD_SDK)
+ 
+ #include "PS5WebGLLayers.h"
+-#if PS5WK_GPU_RADV
+ #include "PS5SharedImages.h"
+-#endif
+ #include <WebCore/BitmapTexture.h>
+ #include <WebCore/CoordinatedPlatformLayerBuffer.h>
+ #include <WebCore/PixelFormat.h>
+@@ -117,8 +115,7 @@ private:
+     RefPtr<BitmapTexture> m_texture;
+ };
+ 
+-#if PS5WK_GPU_RADV
+-// GPU=radv: one frame in an image shared with the compositor (PS5SharedImages.h), as the layer's
++// One frame in an image shared with the compositor (PS5SharedImages.h), as the layer's
+ // buffer. Render thread: GL takes the image before the first paint that shows it (latch), and
+ // lets it go when the buffer dies (PS5WebGLLayers::collectGarbage); it is free for Dawn again once
+ // the GPU is past the compositor's last draw of it.
+@@ -167,7 +164,6 @@ private:
+ 
+ // A canvas keeps at most this many: one shown, one waiting to be, one or two being copied into.
+ constexpr size_t maximumSharedImagesPerCanvas = 4;
+-#endif
+ 
+ } // namespace
+ 
+@@ -262,7 +258,6 @@ RefPtr<PS5WebGPUCanvas::Frame> PS5WebGPUCanvas::lastFrame() const
+     return m_lastFrame;
+ }
+ 
+-#if PS5WK_GPU_RADV
+ RefPtr<PS5SharedImageSlot> PS5WebGPUCanvas::acquireSharedImage(uint32_t width, uint32_t height, ::WebGPU::TextureFormat format)
+ {
+     Locker locker { m_slotsLock };
+@@ -313,7 +308,6 @@ void PS5WebGPUCanvas::sharedImageWasPresented(Ref<PS5SharedImageSlot>&& slot, st
+     if (!std::exchange(m_loggedSharedFirstFrame, true))
+         WTFLogAlways("[webgpu] title: canvas %" PRIx64 ": first frame, %ux%u, format %u, %s, in an image shared with the compositor (no CPU copy)", m_key & ~keyTag, width, height, static_cast<unsigned>(format), alphaMode == ::WebGPU::CanvasAlphaMode::Opaque ? "opaque" : "premultiplied");
+ }
+-#endif
+ 
+ } // namespace WebKit
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUCanvas.h b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUCanvas.h
+index 053671980d..18db2b9489 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUCanvas.h
++++ b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUCanvas.h
+@@ -23,8 +23,8 @@ class PS5WebGLLayer;
+ class PS5SharedImageSlot;
+ 
+ // A WebGPU canvas in the title: the frames Dawn hands over as pixels
+-// (WebGPU::PresentationContextDescriptor::presentFrame; Dawn on RADV shares
+-// no textures with ps5-opengl), shown through the same layer registry as
++// (WebGPU::PresentationContextDescriptor::presentFrame, when no shared image
++// takes them; written for the retired ps5-opengl build), shown through the same layer registry as
+ // WebGL's drawing buffers (PS5WebGLLayers.h; the page's WC scene finds the
+ // layer by key and draws it). The newest frame's pixels are kept for
+ // readback (toDataURL, drawImage).
+@@ -63,15 +63,13 @@ public:
+     // Any thread: the newest frame, or null before the first.
+     RefPtr<Frame> lastFrame() const;
+ 
+-#if PS5WK_GPU_RADV
+-    // GPU=radv (PS5SharedImages.h): frames in images shared with the compositor, with no copy
++    // PS5SharedImages.h: frames in images shared with the compositor, with no copy
+     // through the CPU. Work queue: a free image of the size and format for Dawn to copy a frame
+     // into (its state then Dawn), or null when the compositor still has all of them.
+     RefPtr<PS5SharedImageSlot> acquireSharedImage(uint32_t width, uint32_t height, ::WebGPU::TextureFormat);
+     // Work queue: Dawn's copy into the image is done, and it is in `vkLayout`; or, with none,
+     // nothing was copied into it. lastFrame() has no pixels for these frames.
+     void sharedImageWasPresented(Ref<PS5SharedImageSlot>&&, std::optional<uint32_t> vkLayout, ::WebGPU::CanvasAlphaMode);
+-#endif
+ 
+ private:
+     PS5WebGPUCanvas(WebCore::ProcessIdentifier, uint64_t key);
+@@ -84,12 +82,10 @@ private:
+     bool m_loggedFormat { false };
+     bool m_loggedFrameBudget { false };
+     bool m_loggedFirstFrame { false };
+-#if PS5WK_GPU_RADV
+     Lock m_slotsLock;
+     Vector<Ref<PS5SharedImageSlot>> m_slots WTF_GUARDED_BY_LOCK(m_slotsLock);
+     bool m_loggedSharedFirstFrame { false };
+     bool m_loggedSharedBudget { false };
+-#endif
+ };
+ 
+ } // namespace WebKit
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUVideoRead.cpp b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUVideoRead.cpp
+index 7fe8e0a3d8..e71db7753a 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUVideoRead.cpp
++++ b/Source/WebKit/GPUProcess/graphics/ps5/PS5WebGPUVideoRead.cpp
+@@ -8,9 +8,7 @@
+ 
+ #if ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(DAWN) && USE(GRAPHICS_LAYER_WC) && USE(COORDINATED_GRAPHICS) && defined(PS5_PAYLOAD_SDK)
+ 
+-#if PS5WK_GPU_RADV
+ #include "PS5SharedImages.h"
+-#endif
+ #include <WebCore/GLContext.h>
+ #include <WebCore/PlatformDisplay.h>
+ #include <epoxy/egl.h>
+@@ -19,11 +17,6 @@
+ #include <wtf/MonotonicTime.h>
+ #include <wtf/NeverDestroyed.h>
+ 
+-// The title's GPU submission lock (port/webkit/apps/title/titleradv.c): this is GL work on
+-// Dawn's thread.
+-extern "C" void ps5wk_gpu_submit_lock(void) __attribute__((weak));
+-extern "C" int ps5wk_gpu_submit_unlock(void) __attribute__((weak));
+-
+ namespace WebKit {
+ namespace PS5WebGLLayers {
+ 
+@@ -46,24 +39,20 @@ struct Reader {
+     GLuint buffer { 0 };
+     size_t bufferBytes { 0 };
+     bool computeFailed { false };
+-#if PS5WK_GPU_RADV
+-    // GPU=radv: the images video frames are copied into for Dawn (copyVideoFrameToSharedImage), of
++    // The images video frames are copied into for Dawn (copyVideoFrameToSharedImage), of
+     // the newest size only. A page that imports every frame has two or three with Dawn at a time.
+     Vector<Ref<PS5SharedImageSlot>> slots;
+     unsigned sharedCopies { 0 };
+     unsigned sharedWindow { 0 };
+     double sharedMilliseconds { 0 };
+     bool sharedFailed { false };
+-#endif
+ };
+ 
+-#if PS5WK_GPU_RADV
+ // An image goes back once Dawn's work with its external texture is done, which is a frame or two
+ // after the task that imported it; one the page drops without it expiring comes back when it is
+ // collected. Past these the frame is read back the old way.
+ constexpr size_t maximumSharedSlots = 8;
+ constexpr uint64_t maximumSharedSlotBytes = 192 * MB;
+-#endif
+ 
+ constexpr GLuint outputBinding = 6;
+ 
+@@ -188,7 +177,6 @@ void ensureFrameTexture(Reader& state, int frameWidth, int frameHeight)
+ 
+ } // namespace
+ 
+-#if PS5WK_GPU_RADV
+ RefPtr<PS5SharedImageSlot> copyVideoFrameToSharedImage(uint64_t key, uint32_t& vkLayout, uint32_t wantWidth, uint32_t wantHeight)
+ {
+     auto copy = copyVideoFrameFunction();
+@@ -294,7 +282,6 @@ RefPtr<PS5SharedImageSlot> copyVideoFrameToSharedImage(uint64_t key, uint32_t& v
+     }
+     return slot;
+ }
+-#endif
+ 
+ bool readVideoFramePixels(uint64_t key, Vector<uint8_t>& rgba, uint32_t& width, uint32_t& height)
+ {
+@@ -311,13 +298,9 @@ bool readVideoFramePixels(uint64_t key, Vector<uint8_t>& rgba, uint32_t& width,
+     if (!readerContextReady(state))
+         return false;
+ 
+-    // The context's own display: ps5-opengl's default display, or (GPU=radv)
+-    // the compositor's ANGLE display, which isn't ANGLE's default one.
++    // The context's own display: the compositor's ANGLE display, which isn't
++    // ANGLE's default one.
+     EGLDisplay display = WebCore::PlatformDisplay::sharedDisplay().eglDisplay();
+-#if !PS5WK_GPU_RADV // GPU=radv: one driver, nothing to keep apart (RemoteGraphicsContextGLPS5.cpp)
+-    if (ps5wk_gpu_submit_lock)
+-        ps5wk_gpu_submit_lock();
+-#endif
+     bool ok = false;
+     auto start = MonotonicTime::now();
+     bindESAPI();
+@@ -348,10 +331,6 @@ bool readVideoFramePixels(uint64_t key, Vector<uint8_t>& rgba, uint32_t& width,
+         glFlush();
+         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+     }
+-#if !PS5WK_GPU_RADV
+-    if (ps5wk_gpu_submit_unlock)
+-        ps5wk_gpu_submit_unlock();
+-#endif
+ 
+     if (ok) {
+         width = frameWidth;
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/RemoteCompositorIntegrationPS5.cpp b/Source/WebKit/GPUProcess/graphics/ps5/RemoteCompositorIntegrationPS5.cpp
+index 73bfd3c790..b06c8ea7c8 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/RemoteCompositorIntegrationPS5.cpp
++++ b/Source/WebKit/GPUProcess/graphics/ps5/RemoteCompositorIntegrationPS5.cpp
+@@ -2,8 +2,9 @@
+  * PS5: a WebGPU canvas's compositor integration in the title (spikes/12-webgpu, P3).
+  * Copyright (C) 2026 Parallax Browser contributors. BSD-2-Clause, as WebKit.
+  *
+- * Dawn (on RADV) shares no textures with the compositor (ps5-opengl), so the
+- * implementation's presentation context reads each presented frame back and
++ * Without images shared with the compositor (PS5SharedImages.h; the retired
++ * ps5-opengl build had none), the implementation's presentation context
++ * reads each presented frame back and
+  * hands it to the frame sink set here, which gives it to the canvas's
+  * PS5WebGPUCanvas: a layer in the registry the WC scene looks contents up in,
+  * under the key the WebProcess's display delegate names
+@@ -27,9 +28,7 @@
+ #include "GPUConnectionToWebProcess.h"
+ #include "Logging.h"
+ #include "PS5WebGPUCanvas.h"
+-#if PS5WK_GPU_RADV
+ #include "PS5SharedImages.h"
+-#endif
+ #include "RemoteGPU.h"
+ #include "StreamServerConnection.h"
+ #include <WebCore/SharedMemory.h>
+@@ -194,8 +193,7 @@ void RemoteCompositorIntegration::ps5CreateCanvas(RemoteGPU& gpu)
+ 
+     Ref canvas = PS5WebGPUCanvas::create(connection->webProcessIdentifier(), PS5WebGPUCanvas::layerKey(m_identifier.toUInt64()));
+     m_ps5Canvas = canvas.ptr();
+-#if PS5WK_GPU_RADV
+-    // GPU=radv: the frames go to the compositor in images it shares with Dawn, not as pixels
++    // The frames go to the compositor in images it shares with Dawn, not as pixels
+     // (the pixel way below stays for the frames that can't: rgba16float, or no images).
+     if (PS5SharedImages::available()) {
+         implementation->setSharedImageSink({
+@@ -209,7 +207,6 @@ void RemoteCompositorIntegration::ps5CreateCanvas(RemoteGPU& gpu)
+             },
+         });
+     }
+-#endif
+     // The sink keeps the canvas, not this: frames can arrive for as long as the implementation's
+     // presentation context lives. ps5DestroyCanvas() takes the sink away again.
+     implementation->setFrameSink([canvas = WTF::move(canvas), storage = Vector<uint8_t> { }](uint32_t, std::span<const uint8_t> pixels, uint32_t width, uint32_t height, ::WebGPU::TextureFormat format, ::WebGPU::CanvasAlphaMode alphaMode) mutable {
+@@ -224,9 +221,7 @@ void RemoteCompositorIntegration::ps5DestroyCanvas()
+         return;
+     if (RefPtr implementation = dynamicDowncast<WebCore::WebGPUCompositorIntegrationImpl>(m_backing.get())) {
+         implementation->setFrameSink(nullptr);
+-#if PS5WK_GPU_RADV
+         implementation->setSharedImageSink({ });
+-#endif
+     }
+     // The last reference: its layer leaves the registry, and the scene draws nothing more of it.
+     m_ps5Canvas = nullptr;
+diff --git a/Source/WebKit/GPUProcess/graphics/ps5/RemoteGraphicsContextGLPS5.cpp b/Source/WebKit/GPUProcess/graphics/ps5/RemoteGraphicsContextGLPS5.cpp
+index d693d954c1..52dd163656 100644
+--- a/Source/WebKit/GPUProcess/graphics/ps5/RemoteGraphicsContextGLPS5.cpp
++++ b/Source/WebKit/GPUProcess/graphics/ps5/RemoteGraphicsContextGLPS5.cpp
+@@ -1,7 +1,7 @@
+ /*
+  * PS5: the title's side of remote WebGL (spikes/11-webgl). The title stands
+  * in for the GPU process (UIProcess/wpe/ps5/PS5GPUProcessInTitle.cpp). Each
+- * context is ANGLE over ps5-opengl, made on the RemoteGraphicsContextGL work
++ * context is ANGLE on Vulkan (RADV), made on the RemoteGraphicsContextGL work
+  * queue's thread, in the compositor's share group. Each finished frame's
+  * drawing buffer goes to the context's PS5WebGLLayer, which the page's WC
+  * scene draws (PS5WebGLLayers.h).
+@@ -31,10 +31,6 @@
+ // PS5 ANGLE (Source/ThirdParty/ANGLE/src/libANGLE/renderer/gl/ps5/PS5ExternalTexture.cpp).
+ extern "C" unsigned ANGLE_PS5PrepareExternalTexture2D(unsigned name, int width, int height, unsigned internalFormat, unsigned format, unsigned type);
+ 
+-// The title's GPU submission lock (apps/title/titleradv.c, WebGPU builds only).
+-extern "C" void ps5wk_gpu_submit_lock(void) __attribute__((weak));
+-extern "C" int ps5wk_gpu_submit_unlock(void) __attribute__((weak));
+-
+ namespace WebKit {
+ 
+ // Each live context's line (RemoteGraphicsContextGLPS5::logStats), after the frame line.
+@@ -42,57 +38,10 @@ void logContextStats(double seconds);
+ 
+ namespace PS5WebGLLayers {
+ 
+-// ps5-opengl (WebGL, the compositor) and RADV (WebGPU) both set GPU state in one submission and
+-// rely on it in the next. A RADV submission between two of WebGL's lost WebGL's blending in
+-// about 2% of frames (test/webgpu/webgl-and-webgpu.html, 2026-11-17). The compositor holds the
+-// lock around a frame's GL work (PS5Renderer.cpp); WebGL's queue holds it around each batch and
+-// flushes before letting go, so RADV only ever runs between whole batches. Only while a WebGPU
+-// device exists: with none, nothing of RADV's runs and a WebGL-only page pays nothing.
+-static std::atomic<unsigned> s_webGPUDevices;
+-
+-#if PS5WK_GPU_RADV
+-// GPU=radv: WebGL (ANGLE), the compositor (ANGLE) and WebGPU (Dawn) are all RADV, whose PS5 winsys
+-// puts every submission of the process in order on one queue: there is nothing to keep apart,
+-// so no lock and no flush between batches (HANDOVER-radv.md Phase 4).
+-void webGPUDeviceAdded()
+-{
+-    s_webGPUDevices++;
+-}
+-
+-void webGPUDeviceRemoved()
+-{
+-    s_webGPUDevices--;
+-}
+-#else
+-void webGPUDeviceAdded()
+-{
+-    if (!s_webGPUDevices++)
+-        WTFLogAlways("[webgl] a WebGPU device exists: WebGL's work takes the GPU submission lock");
+-}
+-
+-void webGPUDeviceRemoved()
+-{
+-    if (!--s_webGPUDevices)
+-        WTFLogAlways("[webgl] no WebGPU device left: WebGL's work without the GPU submission lock");
+-}
+-#endif
+-
+-static bool batchBegin()
+-{
+-#if PS5WK_GPU_RADV
+-    return false;
+-#endif
+-    if (!ps5wk_gpu_submit_lock || !s_webGPUDevices.load(std::memory_order_relaxed))
+-        return false;
+-    ps5wk_gpu_submit_lock();
+-    return true;
+-}
+-
+-static void batchEnd()
+-{
+-    flushNative();
+-    ps5wk_gpu_submit_unlock();
+-}
++// WebGL (ANGLE), the compositor (ANGLE) and WebGPU (Dawn) are all RADV, whose PS5 winsys puts
++// every submission of the process in order on one queue: no submission lock between WebGL's
++// batches (there was one while WebGL and the compositor were on ps5-opengl; HANDOVER-radv.md
++// Phase 4).
+ 
+ } // namespace PS5WebGLLayers
+ 
+@@ -413,10 +362,6 @@ GCGLsync RemoteGraphicsContextGL::ps5Sync(uint64_t handle)
+ 
+ Ref<RemoteGraphicsContextGL> RemoteGraphicsContextGL::create(GPUConnectionToWebProcess& connection, WebCore::GraphicsContextGLAttributes&& attributes, RemoteGraphicsContextGLIdentifier identifier, RemoteRenderingBackend& renderingBackend, Ref<IPC::StreamServerConnection>&& streamConnection)
+ {
+-    static std::once_flag hooks;
+-    std::call_once(hooks, [] {
+-        remoteGraphicsContextGLStreamWorkQueueSingleton().ps5SetBatchHooks(PS5WebGLLayers::batchBegin, PS5WebGLLayers::batchEnd);
+-    });
+     auto instance = adoptRef(*new RemoteGraphicsContextGLPS5(connection, identifier, renderingBackend, WTF::move(streamConnection)));
+     instance->initialize(WTF::move(attributes));
+     return instance;
+diff --git a/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.cpp b/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.cpp
+index abb35449fd..3292f49754 100644
+--- a/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.cpp
++++ b/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.cpp
+@@ -157,23 +157,8 @@ void StreamConnectionWorkQueue::processStreams()
+             functions.swap(m_functions);
+             connections = m_connections;
+         }
+-#if defined(PS5_PAYLOAD_SDK)
+-        auto ps5Batch = [this](auto&& work) {
+-            PS5BatchBegin begin = m_ps5BatchBegin.load(std::memory_order_acquire);
+-            bool held = begin && begin();
+-            work();
+-            if (held)
+-                m_ps5BatchEnd.load(std::memory_order_acquire)();
+-        };
+-#else
+-        auto ps5Batch = [](auto&& work) { work(); };
+-#endif
+-        if (!functions.isEmpty()) {
+-            ps5Batch([&] {
+-                for (auto& function : functions)
+-                    WTF::move(function)();
+-            });
+-        }
++        for (auto& function : functions)
++            WTF::move(function)();
+ 
+         hasMoreToProcess = false;
+         for (auto& connection : borrow(connections)) {
+@@ -186,9 +171,7 @@ void StreamConnectionWorkQueue::processStreams()
+             };
+             double start = threadCPU();
+ #endif
+-            ps5Batch([&] {
+-                hasMoreToProcess |= connection->dispatchStreamMessages(defaultMessageLimit) == StreamServerConnection::HasMoreMessages;
+-            });
++            hasMoreToProcess |= connection->dispatchStreamMessages(defaultMessageLimit) == StreamServerConnection::HasMoreMessages;
+ #if defined(PS5_PAYLOAD_SDK)
+             connection->ps5NoteBatchCPU(threadCPU() - start);
+ #endif
+diff --git a/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.h b/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.h
+index 8d22b971b8..33482c60da 100644
+--- a/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.h
++++ b/Source/WebKit/Platform/IPC/StreamConnectionWorkQueue.h
+@@ -57,19 +57,6 @@ public:
+     void dispatch(WTF::Function<void()>&&) final;
+     bool isCurrent() const final;
+ 
+-#if defined(PS5_PAYLOAD_SDK)
+-    // PS5: called around each batch the processing thread runs (queued functions, then each
+-    // connection's messages). begin returns whether end must run after the batch. WebGL's queue:
+-    // the GPU submission lock while a WebGPU device exists (RemoteGraphicsContextGLPS5.cpp).
+-    using PS5BatchBegin = bool (*)();
+-    using PS5BatchEnd = void (*)();
+-    void ps5SetBatchHooks(PS5BatchBegin begin, PS5BatchEnd end)
+-    {
+-        m_ps5BatchEnd = end;
+-        m_ps5BatchBegin = begin;
+-    }
+-#endif
+-
+ private:
+     void startProcessingThread() WTF_REQUIRES_LOCK(m_lock);
+     void processStreams();
+@@ -85,10 +72,6 @@ private:
+     Deque<Function<void()>> m_functions WTF_GUARDED_BY_LOCK(m_lock);
+     WTF::Function<void()> m_cleanupFunction WTF_GUARDED_BY_LOCK(m_lock);
+     Vector<Ref<StreamServerConnection>> m_connections WTF_GUARDED_BY_LOCK(m_lock);
+-#if defined(PS5_PAYLOAD_SDK)
+-    std::atomic<PS5BatchBegin> m_ps5BatchBegin { nullptr };
+-    std::atomic<PS5BatchEnd> m_ps5BatchEnd { nullptr };
+-#endif
+ };
+ 
+ }
+diff --git a/Source/WebKit/Platform/WC.cmake b/Source/WebKit/Platform/WC.cmake
+index 7053d5f121..50ffcb77e0 100644
+--- a/Source/WebKit/Platform/WC.cmake
++++ b/Source/WebKit/Platform/WC.cmake
+@@ -67,12 +67,11 @@ if (PORT STREQUAL "WPE" AND (ENABLE_WPE_PLATFORM_PS5 OR NOT ENABLE_GPU_PROCESS))
+ 
+             WebProcess/GPU/graphics/ps5/RemoteGraphicsContextGLProxyPS5.cpp
+         )
+-        # GPU=radv (HANDOVER-radv.md Phase 4): images of the compositor's VkDevice that Dawn
++        # HANDOVER-radv.md Phase 4: images of the compositor's VkDevice that Dawn
+         # aliases (video frames into WebGPU, canvas frames out of it, no CPU copy).
+         if (PS5WK_GPU_RADV AND ENABLE_WEBGPU)
+             list(APPEND WebKit_SOURCES GPUProcess/graphics/ps5/PS5SharedImages.cpp)
+             list(APPEND WebKit_SYSTEM_INCLUDE_DIRECTORIES "${PS5WK_VULKAN_INCLUDE}")
+-            list(APPEND WebKit_PRIVATE_DEFINITIONS PS5WK_GPU_RADV=1)
+         endif ()
+     endif ()
+ 
+diff --git a/Source/WebKit/UIProcess/wpe/ps5/PS5GPUProcessInTitle.cpp b/Source/WebKit/UIProcess/wpe/ps5/PS5GPUProcessInTitle.cpp
+index 1aacc28e18..89565e33fd 100644
+--- a/Source/WebKit/UIProcess/wpe/ps5/PS5GPUProcessInTitle.cpp
++++ b/Source/WebKit/UIProcess/wpe/ps5/PS5GPUProcessInTitle.cpp
+@@ -31,7 +31,7 @@ namespace PS5GPUProcessInTitle {
+ } // namespace WebKit
+ 
+ // WebGPU: Dawn's drivers (port/deps/patches/dawn). Vulkan is RADV, linked into the title as one
+-// object next to ps5-opengl (apps/title/package.sh; spikes/12-webgpu); a program linked without it
++// object (apps/title/package.sh; spikes/12-webgpu); a program linked without it
+ // (ps5wk-shot, the payload-style ps5browser) has no Vulkan, and requestAdapter() then answers null.
+ // Dawn's GL backend is not used.
+ extern "C" {
+@@ -69,19 +69,21 @@ namespace PS5GPUProcessInTitle {
+ 
+ 
+ // The GL display WebGL's contexts use (PlatformDisplay::sharedDisplay()):
+-// the title's UI process has none of its own; the compositor uses
+-// ps5-opengl's EGL directly (PS5Renderer).
++// the title's UI process has none of its own; the compositor's is ANGLE's
++// (PS5Renderer).
+ //
+-// Its sharing context, which ANGLE wraps (EGL_EXTERNAL_CONTEXT_ANGLE) and
+-// every WebGL context shares with, is an ES context in the compositor's
+-// share group, so WebGL's drawing buffers are textures the compositor can
+-// draw (PS5WebGLLayers.h). ANGLE must wrap an ES context, not the
+-// compositor's GL 4.6 core one (spikes/11-webgl, share-group rule 1).
++// Its sharing context, which every WebGL context shares with, is an ES
++// context in the compositor's share group, so WebGL's drawing buffers are
++// textures the compositor can draw (PS5WebGLLayers.h). Without the GPU
++// compositor (CPU painting), WebGL gets the default display and no sharing
++// context: its canvases stay blank. (The retired ps5-opengl build wrapped an
++// ES context of the compositor's share group, EGL_EXTERNAL_CONTEXT_ANGLE;
++// spikes/11-webgl, share-group rule 1.)
+ static bool ensureDisplay()
+ {
+     if (WebCore::PlatformDisplay::sharedDisplayIfExists())
+         return true;
+-    // GPU=radv (HANDOVER-radv.md, Phase 3): the compositor is on ANGLE
++    // HANDOVER-radv.md, Phase 3: the compositor is on ANGLE
+     // (Vulkan). WebGL's display is then that same ANGLE display, and its
+     // contexts share with an ES context of the compositor's share group
+     // directly.
+diff --git a/Source/WebKit/UIProcess/wpe/ps5/PS5GPUProcessInTitle.h b/Source/WebKit/UIProcess/wpe/ps5/PS5GPUProcessInTitle.h
+index 1b50ca40d3..39b17f1b27 100644
+--- a/Source/WebKit/UIProcess/wpe/ps5/PS5GPUProcessInTitle.h
++++ b/Source/WebKit/UIProcess/wpe/ps5/PS5GPUProcessInTitle.h
+@@ -5,7 +5,7 @@
+  * there is no GPU process to launch. A WebProcess's request for a GPU process
+  * connection is answered here instead: WebKit's GPUProcess object, made in
+  * the title without its process start-up, takes the connection, and its
+- * WebGL contexts are ANGLE over ps5-opengl (RemoteGraphicsContextGLPS5.cpp).
++ * WebGL contexts are ANGLE on Vulkan (RemoteGraphicsContextGLPS5.cpp).
+  * Canvas, page painting and media stay in the WebProcess
+  * (WebPreferencesWPE.cpp), so only remote WebGL comes here.
+  */
+diff --git a/Source/WebKit/UIProcess/wpe/ps5/PS5WCHost.cpp b/Source/WebKit/UIProcess/wpe/ps5/PS5WCHost.cpp
+index 47dd7e78a9..3615c966e9 100644
+--- a/Source/WebKit/UIProcess/wpe/ps5/PS5WCHost.cpp
++++ b/Source/WebKit/UIProcess/wpe/ps5/PS5WCHost.cpp
+@@ -65,10 +65,6 @@
+ #include <wtf/RunLoop.h>
+ #include <wtf/Vector.h>
+ 
+-// The title's GPU submission lock (WebGPU builds; port/webkit/apps/title/titleradv.c).
+-extern "C" void ps5wk_gpu_submit_lock(void) __attribute__((weak));
+-extern "C" int ps5wk_gpu_submit_unlock(void) __attribute__((weak));
+-
+ namespace WebKit {
+ using namespace WebCore;
+ 
+@@ -885,17 +881,10 @@ unsigned SceneHost::paint(int64_t displayUS, int* width, int* height)
+     if (mayWait && m_expectingUpdate && !hasPending()) {
+         int64_t waitUS = std::min<int64_t>(displayUS - 6000 - g_get_monotonic_time(), 10000);
+         if (waitUS > 0) {
+-            // Not with the GPU submission lock (the render thread holds it around a frame's GL
+-            // work): Dawn would wait as long to submit a canvas's frame.
+-            const bool heldSubmitLock = ps5wk_gpu_submit_unlock && ps5wk_gpu_submit_unlock();
+-            {
+-                Locker locker { m_lock };
+-                m_stateChanged.waitFor(m_lock, Seconds::fromMicroseconds(waitUS), [&] {
+-                    return !m_queue.isEmpty();
+-                });
+-            }
+-            if (heldSubmitLock)
+-                ps5wk_gpu_submit_lock();
++            Locker locker { m_lock };
++            m_stateChanged.waitFor(m_lock, Seconds::fromMicroseconds(waitUS), [&] {
++                return !m_queue.isEmpty();
++            });
+         }
+         if (hasPending()) {
+             m_stats.lateUpdates++;
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteQueueProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteQueueProxy.cpp
+index f68b15a7d9..513820b388 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteQueueProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteQueueProxy.cpp
+@@ -114,7 +114,6 @@ bool RemoteQueueProxy::ps5ReadVideoStreamFrame(uint64_t streamKey, Vector<uint8_
+     return true;
+ }
+ 
+-#if PS5WK_GPU_RADV
+ bool RemoteQueueProxy::ps5CopyVideoStreamFrameToTexture(uint64_t streamKey, uint64_t taskToken, uint32_t videoWidth, uint32_t videoHeight, const ::WebGPU::TexelCopyTextureInfo& destination, const ::WebGPU::Extent3D& copySize, bool flipY)
+ {
+     auto convertedDestination = m_convertToBackingContext->convertToBacking(destination);
+@@ -125,7 +124,6 @@ bool RemoteQueueProxy::ps5CopyVideoStreamFrameToTexture(uint64_t streamKey, uint
+     return sendResult == IPC::Error::NoError;
+ }
+ #endif
+-#endif
+ 
+ void RemoteQueueProxy::writeTexture(const ::WebGPU::TexelCopyTextureInfo& destination, std::span<const uint8_t> data, const ::WebGPU::TexelCopyBufferLayout& dataLayout, const ::WebGPU::Extent3D& writeSize)
+ {
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteQueueProxy.h b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteQueueProxy.h
+index c0ffd88475..a9127cc38d 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteQueueProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteQueueProxy.h
+@@ -66,9 +66,7 @@ public:
+ #endif
+ #if USE(DAWN)
+     bool ps5ReadVideoStreamFrame(uint64_t streamKey, Vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) final;
+-#if PS5WK_GPU_RADV
+     bool ps5CopyVideoStreamFrameToTexture(uint64_t streamKey, uint64_t taskToken, uint32_t videoWidth, uint32_t videoHeight, const ::WebGPU::TexelCopyTextureInfo& destination, const ::WebGPU::Extent3D& copySize, bool flipY) final;
+-#endif
+ #endif
+     void setLabel(String&&) final;
+     bool isValid() const final;
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/ps5/RemoteGraphicsContextGLProxyPS5.cpp b/Source/WebKit/WebProcess/GPU/graphics/ps5/RemoteGraphicsContextGLProxyPS5.cpp
+index b4a1f8545a..8f2d9fec6f 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/ps5/RemoteGraphicsContextGLProxyPS5.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/ps5/RemoteGraphicsContextGLProxyPS5.cpp
+@@ -1,6 +1,6 @@
+ /*
+  * PS5: the WebProcess side of remote WebGL (spikes/11-webgl). The context
+- * itself lives in the title, which draws with ANGLE over ps5-opengl. The
++ * itself lives in the title, which draws with ANGLE on Vulkan (RADV). The
+  * canvas's layer names the context by its identifier (the delegate's
+  * ps5WebGLLayerKey); the title's WC scene finds the context's newest drawing
+  * buffer by that key and this WebProcess's identifier (PS5WebGLLayers.h).
+diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
+index 3a3edc6c90..a5f3d0bae3 100644
+--- a/Source/cmake/OptionsWPE.cmake
++++ b/Source/cmake/OptionsWPE.cmake
+@@ -162,7 +162,8 @@ endif ()
+ WEBKIT_OPTION_DEFAULT_PORT_VALUE(USE_SKIA PRIVATE ON)
+ 
+ # The PS5 has no GBM: its GPU process is a host for remote WebGL inside the
+-# UI process (the title), drawing with ANGLE over ps5-opengl (spikes/11-webgl).
++# UI process (the title), drawing with ANGLE on Vulkan over RADV (spikes/11-webgl,
++# spikes/15-radv-only).
+ if (NOT ENABLE_WPE_PLATFORM_PS5)
+     WEBKIT_OPTION_DEPEND(ENABLE_GPU_PROCESS USE_GBM)
+ endif ()
