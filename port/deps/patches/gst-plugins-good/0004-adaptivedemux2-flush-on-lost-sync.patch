@@ -1,0 +1,50 @@
+--- a/ext/adaptivedemux2/gstadaptivedemux.c
++++ b/ext/adaptivedemux2/gstadaptivedemux.c
+@@ -2288,13 +2288,22 @@ gst_adaptive_demux_handle_seek_event (GstAdaptiveDemux * demux,
+   /* have a backup in case seek fails */
+   gst_segment_copy_into (&demux->segment, &oldsegment);
+ 
+-  if (!lost_sync) {
+-    GST_DEBUG_OBJECT (demux, "sending flush start");
+-    flush_event = gst_event_new_flush_start ();
+-    gst_event_set_seqnum (flush_event, seqnum);
+-
+-    gst_adaptive_demux_push_src_event (demux, flush_event);
+-  }
++  /* Lost sync too: stop_tasks() below joins the output task, and that task
++   * can be blocked pushing into a full downstream queue (decodebin3's
++   * multiqueue while the pipeline is paused for buffering, as WebKit keeps it
++   * after play() until buffering reaches 100%). Without a flush nothing
++   * unblocks it, and the scheduler thread waited in gst_task_join() for good:
++   * no more downloads, the player stayed in buffering (a slow live HLS stream
++   * that fell out of the playlist window, strmfree.pk). The flush drops what
++   * was queued downstream, which comes from before the gap anyway; its
++   * flush-stop keeps the running time (reset_time FALSE), which the lost-sync
++   * path below carries on. */
++  GST_DEBUG_OBJECT (demux, "sending flush start%s",
++      lost_sync ? " (lost sync)" : "");
++  flush_event = gst_event_new_flush_start ();
++  gst_event_set_seqnum (flush_event, seqnum);
++
++  gst_adaptive_demux_push_src_event (demux, flush_event);
+ 
+   gst_adaptive_demux_stop_tasks (demux, FALSE);
+   gst_adaptive_demux_reset_tracks (demux);
+@@ -2414,12 +2423,11 @@ gst_adaptive_demux_handle_seek_event (GstAdaptiveDemux * demux,
+   /* Resetting flow combiner */
+   gst_flow_combiner_reset (demux->priv->flowcombiner);
+ 
+-  if (!lost_sync) {
+-    GST_DEBUG_OBJECT (demux, "Sending flush stop on all pad");
+-    flush_event = gst_event_new_flush_stop (TRUE);
+-    gst_event_set_seqnum (flush_event, seqnum);
+-    gst_adaptive_demux_push_src_event (demux, flush_event);
+-  }
++  GST_DEBUG_OBJECT (demux, "Sending flush stop on all pad%s",
++      lost_sync ? " (lost sync, keeping the running time)" : "");
++  flush_event = gst_event_new_flush_stop (!lost_sync);
++  gst_event_set_seqnum (flush_event, seqnum);
++  gst_adaptive_demux_push_src_event (demux, flush_event);
+ 
+   /* If the seek generated a new period, prepare it */
+   if (!demux->input_period->prepared) {

@@ -1,0 +1,51 @@
+--- a/gio/gsocket.c
++++ b/gio/gsocket.c
+@@ -741,6 +741,29 @@ g_socket_create_socket (GSocketFamily   family,
+   return g_socket (family, native_type, protocol, error);
+ }
+ 
++/* PS5: the console's TCP receive buffer starts at 64 KiB and grows to
++ * 128 KiB at most, so a connection has at most 128 KiB in flight: 128 KiB per
++ * round trip, about 0.6 MB/s from a server 190 ms away (a live stream's CDN
++ * in Singapore, which needs 1.1 MB/s). The most a socket may ask for is
++ * 512 KiB (larger requests are granted that), which measured 1.15 MB/s on
++ * that path instead of 0.43-0.57. Asked for on TCP sockets GIO creates
++ * itself, before they connect (the window scale is fixed in the SYN).
++ * PS5WK_TCP_RCVBUF=<bytes> changes it, 0 leaves the system default. */
++static gint
++g_socket_ps5_tcp_rcvbuf (void)
++{
++  static gint size = -1;
++
++  if (g_atomic_int_get (&size) < 0)
++    {
++      const gchar *env = g_getenv ("PS5WK_TCP_RCVBUF");
++      gint64 v = env ? g_ascii_strtoll (env, NULL, 10) : 512 * 1024;
++
++      g_atomic_int_set (&size, (gint) CLAMP (v, 0, 16 * 1024 * 1024));
++    }
++  return g_atomic_int_get (&size);
++}
++
+ static void
+ g_socket_constructed (GObject *object)
+ {
+@@ -759,6 +782,18 @@ g_socket_constructed (GObject *object)
+ 					         socket->priv->type,
+ 					         socket->priv->protocol,
+ 					         &socket->priv->construct_error);
++
++      if (socket->priv->fd != -1
++          && socket->priv->type == G_SOCKET_TYPE_STREAM
++          && (socket->priv->family == G_SOCKET_FAMILY_IPV4
++              || socket->priv->family == G_SOCKET_FAMILY_IPV6))
++        {
++          gint rcvbuf = g_socket_ps5_tcp_rcvbuf ();
++
++          if (rcvbuf > 0)
++            (void) setsockopt (socket->priv->fd, SOL_SOCKET, SO_RCVBUF,
++                               &rcvbuf, sizeof rcvbuf);
++        }
+     }
+ 
+   if (socket->priv->fd != -1)

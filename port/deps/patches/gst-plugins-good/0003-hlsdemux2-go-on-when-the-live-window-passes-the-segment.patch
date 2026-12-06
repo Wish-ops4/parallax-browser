@@ -1,0 +1,102 @@
+--- a/ext/adaptivedemux2/hls/gsthlsdemux-stream.c
++++ b/ext/adaptivedemux2/hls/gsthlsdemux-stream.c
+@@ -367,6 +367,39 @@ caps_to_parser_type (const GstCaps * caps)
+   return GST_HLS_PARSER_NONE;
+ }
+ 
++/* A live playlist's window can move past the segment being downloaded: a
++ * short window (strmfree.pk: 4 segments, about 16 s, less than the 3 target
++ * durations hlsdemux2 starts behind the live edge, so it started at the
++ * first segment) and a segment that takes a while to download. The playlist
++ * update then found no current segment, the stream lost sync and went back
++ * to the live head, which again started at the oldest segment: it never
++ * played. hls.js and Safari go on by media sequence number. Do the same
++ * when the segment that follows is the new playlist's first: keep the
++ * current segment until it's done, then go on with that one. Returns the
++ * new playlist's first segment (a new ref) when this is the case. */
++static GstM3U8MediaSegment *
++gst_hls_demux_stream_next_after_dropped (GstHLSMediaPlaylist * playlist,
++    GstM3U8MediaSegment * current)
++{
++  GstM3U8MediaSegment *first, *res = NULL;
++
++  if (playlist == NULL || current == NULL
++      || !GST_HLS_MEDIA_PLAYLIST_IS_LIVE (playlist))
++    return NULL;
++
++  GST_HLS_MEDIA_PLAYLIST_LOCK (playlist);
++  if (playlist->segments->len > 0
++      && !g_ptr_array_find (playlist->segments, current, NULL)) {
++    first = g_ptr_array_index (playlist->segments, 0);
++    if (first->sequence == current->sequence + 1
++        && first->discont_sequence == current->discont_sequence)
++      res = gst_m3u8_media_segment_ref (first);
++  }
++  GST_HLS_MEDIA_PLAYLIST_UNLOCK (playlist);
++
++  return res;
++}
++
+ /* Bytes before a segment's MPEG-TS data. Some sites put their TS segments
+  * on image CDNs behind an image header (a 42-byte WebP RIFF header), and
+  * the typefind below then says image/webp, which isn't a stream type: the
+@@ -1222,6 +1255,16 @@ gst_hls_demux_stream_has_next_fragment (GstAdaptiveDemux2Stream * stream)
+   if (hls_stream->current_segment == NULL)
+     return FALSE;
+ 
++  if (stream->demux->segment.rate > 0) {
++    GstM3U8MediaSegment *next =
++        gst_hls_demux_stream_next_after_dropped (hls_stream->playlist,
++        hls_stream->current_segment);
++    if (next) {
++      gst_m3u8_media_segment_unref (next);
++      return TRUE;
++    }
++  }
++
+   return gst_hls_media_playlist_has_next_fragment (hls_stream->playlist,
+       hls_stream->current_segment, stream->demux->segment.rate > 0);
+ }
+@@ -1278,9 +1321,20 @@ gst_hls_demux_stream_advance_fragment (GstAdaptiveDemux2Stream * stream)
+       GST_STIME_ARGS (hlsdemux_stream->current_segment->stream_time),
+       GST_STR_NULL (hlsdemux_stream->current_segment->uri));
+ 
+-  new_segment =
+-      gst_hls_media_playlist_advance_fragment (hlsdemux_stream->playlist,
+-      hlsdemux_stream->current_segment, stream->demux->segment.rate > 0);
++  new_segment = NULL;
++  if (stream->demux->segment.rate > 0)
++    new_segment =
++        gst_hls_demux_stream_next_after_dropped (hlsdemux_stream->playlist,
++        hlsdemux_stream->current_segment);
++  if (new_segment)
++    GST_INFO_OBJECT (stream,
++        "Segment sn:%" G_GINT64_FORMAT " left the live playlist: going on "
++        "with its first, sn:%" G_GINT64_FORMAT,
++        hlsdemux_stream->current_segment->sequence, new_segment->sequence);
++  else
++    new_segment =
++        gst_hls_media_playlist_advance_fragment (hlsdemux_stream->playlist,
++        hlsdemux_stream->current_segment, stream->demux->segment.rate > 0);
+ 
+   if (new_segment) {
+     hlsdemux_stream->reset_pts = FALSE;
+@@ -1510,6 +1564,18 @@ gst_hls_demux_stream_handle_playlist_update (GstHLSDemuxStream * stream,
+             " differs from current stream time %" GST_STIME_FORMAT,
+             GST_STIME_ARGS (new_segment->stream_time),
+             GST_STIME_ARGS (stream->current_segment->stream_time));
++    } else if (!stream->in_partial_segments
++        && (new_segment =
++            gst_hls_demux_stream_next_after_dropped (new_playlist,
++                stream->current_segment)) != NULL) {
++      /* The current segment left the window: keep it (see
++       * gst_hls_demux_stream_next_after_dropped) */
++      GST_INFO_OBJECT (stream,
++          "Segment sn:%" G_GINT64_FORMAT " left the live playlist, which "
++          "starts with the next one now: finishing it, then going on",
++          stream->current_segment->sequence);
++      gst_m3u8_media_segment_unref (new_segment);
++      new_segment = gst_m3u8_media_segment_ref (stream->current_segment);
+     } else {
+       /* Not finding a matching segment only happens in live (otherwise we would
+        * have found a match by stream time) when we are at the live edge. This is normal*/

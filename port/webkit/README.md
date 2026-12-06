@@ -2997,7 +2997,41 @@ came from hlsdemux2 with the browser's User-Agent (`tools/serve-media.py`).
 A first HEVC stream with x265's default open GOPs dropped ~5 frames at every
 segment start: ffmpeg's segments overlapped in PTS (the keyframe and a B
 frame with the same timestamp); `make-media.sh` now encodes closed GOPs.
-Not checked: seeking in an HLS stream, AES-128 segments, live playlists.
+Not checked: seeking in an HLS stream, AES-128 segments.
+
+**A live stream that wouldn't play (strmfree.pk, 2026-12-05).** The site's
+JW Player uses native HLS for Safari's user agent (ours): a live 1080p50
+H.264 playlist of 4 segments (about 16 s), the segments MPEG-TS behind a
+42-byte WebP header on TikTok's Singapore CDN (188 ms away). Five problems:
+the first four fixed in port/deps (`port/deps/README.md`, *Patches*), the
+fifth in WebKit:
+
+1. hlsdemux2 typefound the first segment as `image/webp` and failed the
+   stream ("Unsupported stream type"): JW Player's error 224003 a few seconds
+   after play. gst-plugins-good 0002 drops the bytes before the TS packets.
+2. hlsdemux2 started at the oldest segment (the playlist is shorter than its
+   3 target durations behind the live edge), the window moved past it while
+   it downloaded, and it lost sync and went back to the oldest one, round and
+   round. gst-plugins-good 0003 goes on by media sequence number.
+3. A lost sync after play() hung adaptivedemux2's scheduler thread (joining
+   an output task blocked on a full multiqueue): gst-plugins-good 0004.
+4. Downloads from that CDN ran at 0.43-0.69 MB/s, under the stream's
+   1.1 MB/s: the console's TCP receive buffer stops at 128 KiB. glib 0003
+   asks for 512 KiB (2.4 MB/s there now, and 2-4x from nearby CDNs too).
+5. WebKit took the stream for a non-live one (the manifest's response has a
+   Content-Length): duration 0, then the position once playback passed it
+   (`recalculateDurationIfNeeded()`), so `currentTime` stayed at 0.005 and JW
+   Player showed "00:00 / 00:00" instead of LIVE; it also paused for
+   buffering, which live streams don't, and could freeze there. patches
+   0169: with an adaptive demuxer in the pipeline, its "unknown" duration
+   answer (adaptivedemux2 gives it only for a live manifest) makes the stream
+   live: duration Infinity, `currentTime` advancing.
+
+Checked in the title (log-only): playing about 4 s after play(), then 50
+frames/s for 80 s, 0 dropped, `currentTime` and JW Player's position in
+step, duration Infinity. Seen and left: the site's hidden 1x1 `/ad.html`
+frame loads a second copy of the player for its first ~9 s (the site's
+doing; it halves the bandwidth while it lasts).
 
 Test streams: `test/media/make-media.sh` makes `hls-ts/` (640x360 and
 1280x720 H.264 + AAC, 2 s TS segments) and `hls-fmp4/` (960x540 and

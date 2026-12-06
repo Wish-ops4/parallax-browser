@@ -1,0 +1,164 @@
+--- a/ext/adaptivedemux2/hls/gsthlsdemux-stream.c
++++ b/ext/adaptivedemux2/hls/gsthlsdemux-stream.c
+@@ -126,6 +126,7 @@ gst_hls_demux_stream_init (GstHLSDemuxStream * stream)
+ {
+   stream->parser_type = GST_HLS_PARSER_NONE;
+   stream->do_typefind = TRUE;
++  stream->check_leading_junk = TRUE;
+   stream->reset_pts = TRUE;
+   stream->presentation_offset = 60 * GST_SECOND;
+   stream->pdt_tag_sent = FALSE;
+@@ -140,6 +141,8 @@ gst_hls_demux_stream_clear_pending_data (GstHLSDemuxStream * hls_stream,
+     gst_adapter_clear (hls_stream->pending_encrypted_data);
+   gst_buffer_replace (&hls_stream->pending_decrypted_buffer, NULL);
+   gst_buffer_replace (&hls_stream->pending_typefind_buffer, NULL);
++  gst_buffer_replace (&hls_stream->pending_junk_buffer, NULL);
++  hls_stream->check_leading_junk = TRUE;
+   if (force || !hls_stream->pending_data_is_header) {
+     gst_buffer_replace (&hls_stream->pending_segment_data, NULL);
+     hls_stream->pending_data_is_header = FALSE;
+@@ -364,6 +367,93 @@ caps_to_parser_type (const GstCaps * caps)
+   return GST_HLS_PARSER_NONE;
+ }
+ 
++/* Bytes before a segment's MPEG-TS data. Some sites put their TS segments
++ * on image CDNs behind an image header (a 42-byte WebP RIFF header), and
++ * the typefind below then says image/webp, which isn't a stream type: the
++ * stream failed. hls.js and Safari look for the TS sync bytes instead and
++ * play these segments. Do the same: when a segment doesn't start with a
++ * sync byte, and isn't data of another type hlsdemux2 takes, find TS
++ * packets in its first kilobyte and drop the bytes before them. */
++#define TS_PACKET_SIZE 188
++#define LEADING_JUNK_SCAN 1024
++#define LEADING_JUNK_SYNCS 5
++#define LEADING_JUNK_NEEDED (LEADING_JUNK_SCAN + LEADING_JUNK_SYNCS * TS_PACKET_SIZE)
++
++/* The offset of the first of LEADING_JUNK_SYNCS sync bytes 188 bytes apart
++ * (at least 2 when the data ends before), or -1 */
++static gssize
++find_mpegts_sync (const guint8 * data, gsize size)
++{
++  gsize off, k;
++
++  for (off = 0; off < LEADING_JUNK_SCAN && off < size; off++) {
++    if (data[off] != 0x47)
++      continue;
++    for (k = 1; k < LEADING_JUNK_SYNCS; k++) {
++      gsize p = off + k * TS_PACKET_SIZE;
++      if (p >= size || data[p] != 0x47)
++        break;
++    }
++    if (k == LEADING_JUNK_SYNCS
++        || (k >= 2 && off + k * TS_PACKET_SIZE >= size))
++      return off;
++  }
++  return -1;
++}
++
++/* Returns the buffer to go on with (the input one or what follows the
++ * bytes dropped), or NULL when it kept the data to wait for more */
++static GstBuffer *
++gst_hls_demux_stream_skip_leading_junk (GstHLSDemuxStream * hls_stream,
++    GstBuffer * buffer, gboolean at_eos)
++{
++  GstMapInfo info;
++  gssize off = -1;
++  gboolean check;
++
++  if (hls_stream->pending_junk_buffer) {
++    buffer = gst_buffer_append (hls_stream->pending_junk_buffer, buffer);
++    hls_stream->pending_junk_buffer = NULL;
++  }
++  if (gst_buffer_get_size (buffer) < LEADING_JUNK_NEEDED && !at_eos) {
++    hls_stream->pending_junk_buffer = buffer;
++    return NULL;
++  }
++  hls_stream->check_leading_junk = FALSE;
++
++  if (hls_stream->parser_type != GST_HLS_PARSER_NONE
++      && hls_stream->parser_type != GST_HLS_PARSER_MPEGTS)
++    return buffer;
++
++  gst_buffer_map (buffer, &info, GST_MAP_READ);
++  check = info.size > 0 && info.data[0] != 0x47;
++  if (check && hls_stream->parser_type == GST_HLS_PARSER_NONE) {
++    /* Not data that typefinds as a type hlsdemux2 takes as it is */
++    GstCaps *caps =
++        gst_type_find_helper_for_data (NULL, info.data, info.size, NULL);
++    if (caps) {
++      check = caps_to_parser_type (caps) == GST_HLS_PARSER_NONE;
++      gst_caps_unref (caps);
++    }
++  }
++  if (check)
++    off = find_mpegts_sync (info.data, info.size);
++  gst_buffer_unmap (buffer, &info);
++
++  if (off > 0) {
++    GstBuffer *rest;
++
++    GST_INFO_OBJECT (hls_stream,
++        "Skipping %" G_GSSIZE_FORMAT " bytes before the MPEG-TS data of %s",
++        off, GST_STR_NULL (((GstAdaptiveDemux2Stream *) hls_stream)->
++            fragment.uri));
++    rest = gst_buffer_copy_region (buffer, GST_BUFFER_COPY_ALL, off, -1);
++    gst_buffer_unref (buffer);
++    buffer = rest;
++  }
++  return buffer;
++}
++
+ /* Identify the nature of data for this stream
+  *
+  * Will also setup the appropriate parser (tsreader) if needed
+@@ -792,6 +882,13 @@ gst_hls_demux_stream_handle_buffer (GstAdaptiveDemux2Stream * stream,
+   if (buffer == NULL)
+     goto out;
+ 
++  if (G_UNLIKELY (hls_stream->check_leading_junk)
++      && !stream->downloading_header && !stream->downloading_index) {
++    buffer = gst_hls_demux_stream_skip_leading_junk (hls_stream, buffer, at_eos);
++    if (buffer == NULL)
++      goto out;
++  }
++
+   /* If we need to do typefind and we're not done with it (or we errored), return */
+   if (G_UNLIKELY (hls_stream->do_typefind) &&
+       !gst_hls_demux_typefind_stream (hlsdemux, stream, &buffer, at_eos,
+@@ -915,6 +1012,14 @@ gst_hls_demux_stream_finish_fragment (GstAdaptiveDemux2Stream * stream)
+       hls_stream->pending_decrypted_buffer = NULL;
+     }
+ 
++    if (G_UNLIKELY (hls_stream->pending_junk_buffer)
++        && (ret == GST_FLOW_OK || ret == GST_FLOW_NOT_LINKED)) {
++      GstBuffer *buf = hls_stream->pending_junk_buffer;
++      hls_stream->pending_junk_buffer = NULL;
++
++      ret = gst_hls_demux_stream_handle_buffer (stream, buf, TRUE);
++    }
++
+     if (ret == GST_FLOW_OK || ret == GST_FLOW_NOT_LINKED) {
+       if (G_UNLIKELY (hls_stream->pending_typefind_buffer)) {
+         GstBuffer *buf = hls_stream->pending_typefind_buffer;
+@@ -1064,6 +1169,7 @@ gst_hls_demux_stream_finalize (GObject * object)
+ 
+   gst_buffer_replace (&hls_stream->pending_decrypted_buffer, NULL);
+   gst_buffer_replace (&hls_stream->pending_typefind_buffer, NULL);
++  gst_buffer_replace (&hls_stream->pending_junk_buffer, NULL);
+   gst_buffer_replace (&hls_stream->pending_segment_data, NULL);
+ 
+   if (hls_stream->playlistloader) {
+--- a/ext/adaptivedemux2/hls/gsthlsdemux-stream.h
++++ b/ext/adaptivedemux2/hls/gsthlsdemux-stream.h
+@@ -107,6 +107,11 @@ struct _GstHLSDemuxStream
+   /* for collecting data until typefind succeeds */
+   GstBuffer *pending_typefind_buffer;
+ 
++  /* Whether the start of this segment still has to be checked for bytes
++   * before its MPEG-TS data, and the data collected for that check */
++  gboolean check_leading_junk;
++  GstBuffer *pending_junk_buffer;
++
+   /* for chunking data into 16 byte multiples for decryption */
+   GstAdapter *pending_encrypted_data;
+ 
