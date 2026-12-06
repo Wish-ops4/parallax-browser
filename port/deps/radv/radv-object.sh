@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# RADV as one object a title can link next to ps5-opengl (which carries its
-# own Mesa 26.2: 4163 global symbols in common).
+# RADV as one object with only the ICD's entry points global, so RADV's own
+# copies of libraries (zlib, from its meson fallback) can't meet the title's
+# (it was first made to sit next to ps5-opengl's own Mesa 26.2, 4163 global
+# symbols in common).
 #   port/deps/radv/radv-object.sh   -> build/radv-ps5/radv-local.o
 # Needs build/radv-ps5/install from build-radv.sh. Used by the spike titles
-# and by port/webkit/apps/title/package.sh (WebGPU builds). GPU=radv titles
-# have no ps5-opengl (HANDOVER-radv.md Phase 5) but link the same object:
-# GPU=gl WebGPU builds still need it, and with only the ICD's entry points
-# global, RADV's own copies of libraries (zlib, from its meson fallback)
-# can't meet the title's.
+# and by port/webkit/apps/title/package.sh.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 . "$ROOT/env.sh" >/dev/null

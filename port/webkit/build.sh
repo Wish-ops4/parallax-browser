@@ -1,93 +1,55 @@
 #!/usr/bin/env bash
 # WPE WebKit for the PS5: browse on the TV. Pages are painted on the CPU
-# (Skia) and, by default, composited on the GPU by the WC compositor in the
-# title (WC=1 below; the CPU-only path of Milestone 1 is the run-time
-# fallback). Builds WebKit 15486a0178 with PORT=WPE and the PS5 WPE Platform
-# backend (wpe-ps5/) against ps5-payload-sdk, libc++ 19 and the dependency
-# sysroot from port/deps (toolchain/wpe-sysroot).
+# (Skia) and composited on the GPU by the WC compositor in the title (CPU
+# painting is the run-time fallback); the title, its UI, video, WebGL and
+# WebGPU render on WebKit's ANGLE with its Vulkan backend over RADV, and Dawn
+# on RADV (HANDOVER-radv.md, spikes/15-radv-only). Builds WebKit 15486a0178
+# with PORT=WPE and the PS5 WPE Platform backend (wpe-ps5/) against
+# ps5-payload-sdk, libc++ 19 and the dependency sysroot from port/deps
+# (toolchain/wpe-sysroot).
 #
 #   port/webkit/build.sh                 # src shim configure build
 #   port/webkit/build.sh src             # (re)create the patched source tree
 #   port/webkit/build.sh configure       # cmake only (shows missing deps)
 #   port/webkit/build.sh build           # ninja (all WebKit targets we need)
-#   port/webkit/build.sh export-patches  # clone commits -> port/webkit/patches
+#   port/webkit/build.sh export-patches  # source commits -> port/webkit/patches
 #   port/webkit/build.sh status          # disk use, deps found
 #   port/webkit/build.sh torrent         # parallax-torrent.elf (apps/torrent)
 #
-# Layout (the default is WEBGL=1: src-webgl + build-webgl, the tree the
-# browser ships from, with WebGL and every patch; WEBGL=0 selects the older
-# src + build below, without WebGL):
-#   toolchain/wpe-webkit/src-webgl  worktree of src, branch with the WebGL
-#                                and later patches; build-webgl its build
-#                                (logs in build-webgl/). A full "build" fails
-#                                linking WPEWebProcess there: build
+# Layout:
+#   toolchain/wpe-webkit/src-radv   the source: branch ps5-radv = 15486a0178 +
+#                                one commit per patches/*.patch (a sparse
+#                                clone sharing ref/WebKit's objects, or a
+#                                worktree of toolchain/wpe-webkit/src, as on
+#                                the machine it was first made on). A full
+#                                "build" fails linking WPEWebProcess: build
 #                                NINJA_TARGETS="ps5wk-child ps5wk-shot ps5browser"
-#   toolchain/wpe-webkit/src     private clone of ref/WebKit (shared objects,
-#                                sparse checkout), branch "ps5" = 15486a0178 +
-#                                one commit per patches/*.patch
-#   toolchain/wpe-webkit/build   cmake/ninja build (Release, -gline-tables-only),
-#                                with the WC compositor (GPU compositing)
-#   toolchain/wpe-webkit/build-cpu  WC=0: the same without the compositor
-#                                (CPU painting only; logs in build-cpu/)
-#   SRC=, BLD=, LOGDIR= override these (a second worktree and build dir:
-#   git -C toolchain/wpe-webkit/src worktree add ../src-x -b x ps5;
-#   toolchain/wpe-webkit/src-wc + build-wc are one, branch ps5-wc)
+#   toolchain/wpe-webkit/build-radv cmake/ninja build (Release,
+#                                -gline-tables-only; logs there too)
+#   SRC=, BLD=, LOGDIR= override these.
+# The ps5-opengl configuration (GPU=gl, WEBGL/WEBGPU/WC switches, src-webgl and
+# build-webgl, patches-radv/ on top of patches/) was retired on 2026-12-06;
+# releases after 0.2.3 were all this one.
 #
 # Env: JOBS (default ncpu), FRESH_SRC=1, JIT=0 (configure without the JIT), NINJA_TARGETS="...", NINJA_FLAGS="-k 0",
-#      DEBUG_FLAGS (default -gline-tables-only; -g0 for the smallest build)
-#      WC=1 (default: the WC compositor next to coordinated graphics,
-#      USE_TEXTURE_MAPPER + USE_GRAPHICS_LAYER_WC; COMPOSITING-PLAN.md; the
-#      title composites by default and falls back to CPU painting at run
-#      time); WC=0 builds without it (default build dir build-cpu).
-#      `build` reconfigures first when the build dir was configured with
-#      the other WC setting.
-#      WEBGL=1: WebGL through the GPU process, hosted in the title (ANGLE over
-#      ps5-opengl; spikes/11-webgl). Default build dir build-webgl, source
-#      worktree src-webgl (branch ps5-webgl).
+#      DEBUG_FLAGS (default -gline-tables-only; -g0 for the smallest build),
+#      WEB_AUDIO=0 (configure without Web Audio)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/env.sh" >/dev/null
 
+if [ -n "${GPU:-}" ] && [ "$GPU" != radv ] || [ "${WEBGL:-1}" != 1 ] || [ "${WEBGPU:-1}" != 1 ] || [ "${WC:-1}" != 1 ]; then
+    echo "GPU=gl, WEBGL=0, WEBGPU=0 and WC=0 were retired (2026-12-06): there is one build now" >&2
+    exit 2
+fi
 JOBS="${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || nproc)}"
 WK="$ROOT/toolchain/wpe-webkit"
-WC="${WC:-1}"
-WEBGL="${WEBGL:-1}"
-# GPU=radv (HANDOVER-radv.md, Phase 2): the title's compositor, UI, video
-# and overlay on ANGLE's Vulkan backend over RADV instead of ps5-opengl
-# (spikes/15-radv-only). WEBGPU=1's options, in its own worktree and build
-# dir until parity: src-radv (branch ps5-radv, made from ps5-webgl; its
-# commits are exported to patches-radv/) and build-radv. GPU=gl (default):
-# ps5-opengl, as before.
-GPU="${GPU:-gl}"
-if [ "$GPU" = radv ]; then
-    WEBGL=1
-    WEBGPU=1
-    SRC="${SRC:-$WK/src-radv}"
-    BLD="${BLD:-$WK/build-radv}"
-    LOGDIR="${LOGDIR:-$BLD}"
-fi
-# WEBGPU=1: WebGPU on Dawn + RADV (spikes/12-webgpu), on top of WEBGL=1's
-# tree. Its own build dir, build-webgpu, until it ships.
-WEBGPU="${WEBGPU:-0}"
-if [ "$WEBGPU" = 1 ]; then
-    [ "$WEBGL" = 1 ] || { echo "WEBGPU=1 needs WEBGL=1 (the GPU process side in the title)" >&2; exit 2; }
-    BLD="${BLD:-$WK/build-webgpu}"
-fi
-if [ "$WEBGL" = 1 ]; then
-    SRC="${SRC:-$WK/src-webgl}"
-    BLD="${BLD:-$WK/build-webgl}"
-    LOGDIR="${LOGDIR:-$BLD}"
-fi
-SRC="${SRC:-$WK/src}"
-if [ "$WC" = 1 ]; then
-    BLD="${BLD:-$WK/build}"
-    LOGDIR="${LOGDIR:-$WK}"
-else
-    BLD="${BLD:-$WK/build-cpu}"
-    LOGDIR="${LOGDIR:-$BLD}"
-fi
+SRC="${SRC:-$WK/src-radv}"
+BLD="${BLD:-$WK/build-radv}"
+LOGDIR="${LOGDIR:-$BLD}"
+BRANCH=ps5-radv
 WEBKIT_REF="$ROOT/ref/WebKit"
 WEBKIT_COMMIT=15486a017817cad93f25fdffeb013278866970fc
 SHIM="$HERE/shim"
@@ -101,20 +63,9 @@ log() { printf '\n=== %s\n' "$*"; }
 # ------------------------------------------------------------------- source
 # A clone that shares ref/WebKit's object store (alternates; ref/WebKit is
 # never written to), sparse: Source/ minus libwebrtc, plus the Tools bits the
-# build reads. Patches are applied as commits on branch "ps5" so they can be
+# build reads. Patches are applied as commits on branch $BRANCH so they can be
 # edited in place and exported again (export-patches).
 step_src() {
-    if [ "$GPU" = radv ] && [ ! -e "$SRC/.git" ]; then
-        log "worktree $SRC (branch ps5-radv from ps5-webgl)"
-        git -C "$WK/src-webgl" worktree add -q "$SRC" -b ps5-radv ps5-webgl
-        for p in "$HERE"/patches-radv/*.patch; do
-            [ -e "$p" ] || continue
-            echo "  $(basename "$p")"
-            git -C "$SRC" apply --whitespace=nowarn "$p"
-            git -C "$SRC" add -A Source CMakeLists.txt
-            git -C "$SRC" commit -qm "$(basename "$p" .patch)"
-        done
-    fi
     if [ ! -e "$SRC/.git" ]; then
         log "cloning $WEBKIT_REF -> $SRC (shared objects, sparse)"
         mkdir -p "$WK"
@@ -129,13 +80,13 @@ step_src() {
         git -C "$SRC" config user.email ps5wk@local
         git -C "$SRC" config user.name ps5wk
     fi
-    if [ -z "${FRESH_SRC:-}" ] && git -C "$SRC" rev-parse -q --verify ps5 >/dev/null; then
-        log "source tree exists (branch ps5); FRESH_SRC=1 re-applies patches/*.patch"
+    if [ -z "${FRESH_SRC:-}" ] && git -C "$SRC" rev-parse -q --verify "$BRANCH" >/dev/null; then
+        log "source tree exists (branch $BRANCH); FRESH_SRC=1 re-applies patches/*.patch"
     else
         log "applying patches/*.patch on $WEBKIT_COMMIT"
         git -C "$SRC" checkout -q -f "$WEBKIT_COMMIT"
         git -C "$SRC" clean -fdq -- Source
-        git -C "$SRC" checkout -q -B ps5
+        git -C "$SRC" checkout -q -B "$BRANCH"
         for p in "$HERE"/patches/*.patch; do
             echo "  $(basename "$p")"
             git -C "$SRC" apply --whitespace=nowarn "$p"
@@ -152,9 +103,7 @@ step_src() {
 }
 
 step_export_patches() {
-    # GPU=radv: only its own commits on top of ps5-webgl, to patches-radv/.
     local base="$WEBKIT_COMMIT" dir="$HERE/patches"
-    [ "$GPU" = radv ] && { base=ps5-webgl; dir="$HERE/patches-radv"; mkdir -p "$dir"; }
     log "exporting $base..HEAD ($(git -C "$SRC" branch --show-current)) to $(basename "$dir")/"
     rm -f "$dir"/*.patch
     for c in $(git -C "$SRC" rev-list --reverse "$base..HEAD"); do
@@ -187,10 +136,9 @@ step_shim() {
 # Everything optional is off. JIT on (Baseline, DFG, FTL, YARR; patches 0030+;
 # JIT=0 builds the asm LLInt only, as Spike 4). WebAssembly is compiled with
 # the JIT because B3 (FTL) does not build without it upstream, but it is off
-# at run time on PS5 (patch 0030: JSC_useWasm=true turns it on). In this base
-# list: no WebGL, no GPU process (WEBGL=1, WEBGPU=1 and GPU=radv below add
-# them), Skia on the CPU for page content and 2D canvases in every build
-# (the compositor comes with WC=1 at the end). Media (Milestone 2): <video>/<audio> and MSE on
+# at run time on PS5 (patch 0030: JSC_useWasm=true turns it on). WebGL and
+# WebGPU through the GPU process hosted in the title, Skia on the CPU for page
+# content and 2D canvases, the WC compositor. Media (Milestone 2): <video>/<audio> and MSE on
 # the static GStreamer from port/deps (gstreamer-full, GL off), software
 # decoders in the WebProcess, audio through ps5audiosink (sceAudioOut). WPE Platform API only; headless kept
 # for the payload-side test harness.
@@ -212,7 +160,8 @@ WEBKIT_OPTIONS=(
     # 5.27 -> 5.62 on the console (README: "Speedometer"). Both take a full
     # rebuild (reconfigure).
     -DUSE_CXX_STDLIB_ASSERTIONS=OFF
-    -DENABLE_WEBGL=OFF -DENABLE_WEBGPU=OFF -DENABLE_WEBXR=OFF -DENABLE_GPU_PROCESS=OFF
+    -DENABLE_WEBGL=ON -DENABLE_GPU_PROCESS=ON -DENABLE_WEBGPU=ON -DUSE_DAWN=ON -DENABLE_WEBXR=OFF
+    -DUSE_TEXTURE_MAPPER=ON -DUSE_GRAPHICS_LAYER_WC=ON
     -DUSE_GSTREAMER=ON -DUSE_GSTREAMER_FULL=ON -DUSE_GSTREAMER_GL=OFF -DUSE_GSTREAMER_MPEGTS=OFF
     -DENABLE_VIDEO=ON -DENABLE_MEDIA_SOURCE=ON -DENABLE_MEDIA_TELEMETRY=OFF
     -DENABLE_MEDIA_CONTROLS_CONTEXT_MENUS=OFF -DENABLE_VIDEO_USES_ELEMENT_FULLSCREEN=OFF
@@ -233,35 +182,26 @@ WEBKIT_OPTIONS=(
     -DLD_PACK_RELATIVE_RELOCS=OFF
     -DCMAKE_EXPORT_COMPILE_COMMANDS=OFF -DCLANGD_AUTO_SETUP=OFF -DCMAKE_VERBOSE_MAKEFILE=OFF
 )
-if [ "$WEBGL" = 1 ]; then
-    WEBKIT_OPTIONS+=(-DENABLE_WEBGL=ON -DENABLE_GPU_PROCESS=ON)
-    # Web Audio (AudioContext): in the WebProcess (UseGPUProcessForMedia is off
+# Web Audio (AudioContext): in the WebProcess (UseGPUProcessForMedia is off
     # with GStreamer), out through autoaudiosink = ps5audiosink like <video>'s
     # sound. Games need it: Unity's sound start-up calls alert("Web Audio API
     # is not supported") without it, and game portals turn that alert into a
-    # "the game crashed" screen. WEB_AUDIO=0 builds without it.
-    if [ "${WEB_AUDIO:-1}" = 1 ]; then
-        WEBKIT_OPTIONS+=(-DENABLE_WEB_AUDIO=ON)
-    fi
+# "the game crashed" screen. WEB_AUDIO=0 builds without it.
+if [ "${WEB_AUDIO:-1}" = 1 ]; then
+    WEBKIT_OPTIONS+=(-DENABLE_WEB_AUDIO=ON)
 fi
-if [ "$WEBGPU" = 1 ]; then
-    # Later -D wins over the -DENABLE_WEBGPU=OFF above.
-    WEBKIT_OPTIONS+=(-DENABLE_WEBGPU=ON -DUSE_DAWN=ON)
-fi
-if [ "$GPU" = radv ]; then
-    # ANGLE gets its Vulkan backend (PlatformWPE.cmake), wpe-ps5 renders on it.
+# ANGLE gets its Vulkan backend (PlatformWPE.cmake), wpe-ps5 renders on it.
     # Headers: RADV's install (port/deps/build.sh radv), SPIR-V from Dawn's
     # source (port/deps/build.sh dawn), VulkanMemoryAllocator at ANGLE's DEPS
     # pin (fetched once by step_vma). Dawn: the radv-only one (port/deps/build.sh
-    # dawn-radv: Phase 4's host-pointer textures), not the sysroot's.
-    WEBKIT_OPTIONS+=(-DPS5WK_GPU_RADV=ON
-        -DPS5WK_DAWN_ROOT="$ROOT/toolchain/wpe-deps/install/dawn-radv"
-        -DPS5WK_VULKAN_INCLUDE="$ROOT/build/radv-ps5/install/include"
-        -DPS5WK_SPIRV_HEADERS_INCLUDE="$ROOT/toolchain/wpe-deps/src/dawn/third_party/spirv-headers/src/include"
-        -DPS5WK_SPIRV_TOOLS_INCLUDE="$ROOT/toolchain/wpe-deps/src/dawn/third_party/spirv-tools/src/include"
-        -DPS5WK_VMA_DIR="$ROOT/toolchain/wpe-deps/src/vma")
-fi
-# VulkanMemoryAllocator for ANGLE's Vulkan backend (GPU=radv), at the
+# dawn-radv: Phase 4's host-pointer textures), not the sysroot's.
+WEBKIT_OPTIONS+=(-DPS5WK_GPU_RADV=ON
+    -DPS5WK_DAWN_ROOT="$ROOT/toolchain/wpe-deps/install/dawn-radv"
+    -DPS5WK_VULKAN_INCLUDE="$ROOT/build/radv-ps5/install/include"
+    -DPS5WK_SPIRV_HEADERS_INCLUDE="$ROOT/toolchain/wpe-deps/src/dawn/third_party/spirv-headers/src/include"
+    -DPS5WK_SPIRV_TOOLS_INCLUDE="$ROOT/toolchain/wpe-deps/src/dawn/third_party/spirv-tools/src/include"
+    -DPS5WK_VMA_DIR="$ROOT/toolchain/wpe-deps/src/vma")
+# VulkanMemoryAllocator for ANGLE's Vulkan backend, at the
 # revision ANGLE's DEPS pins.
 VMA_REV=7e55b011e16182fc349149abbd3aaf3b1db46421
 step_vma() {
@@ -274,14 +214,9 @@ step_vma() {
         https://chromium.googlesource.com/external/github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator "$VMA_REV"
     git -C "$vma" checkout -q FETCH_HEAD
 }
-if [ "$WC" = 1 ]; then
-    WEBKIT_OPTIONS+=(-DUSE_TEXTURE_MAPPER=ON -DUSE_GRAPHICS_LAYER_WC=ON)
-else
-    WEBKIT_OPTIONS+=(-DUSE_TEXTURE_MAPPER=OFF -DUSE_GRAPHICS_LAYER_WC=OFF)
-fi
 
 step_configure() {
-    [ "$GPU" = radv ] && step_vma
+    step_vma
     log "configure $BLD"
     mkdir -p "$BLD"
     local cflags="-isystem $SHIM/include -include ps5shim.h -ffunction-sections -fdata-sections ${DEBUG_FLAGS:--gline-tables-only}"
@@ -325,17 +260,9 @@ step_configure() {
 }
 
 # -------------------------------------------------------------------- build
-# The build dir's WC setting (from its CMakeCache), "" when not configured.
-configured_wc() {
-    [ -f "$BLD/build.ninja" ] && [ -f "$BLD/CMakeCache.txt" ] || return 0
-    grep -q '^USE_GRAPHICS_LAYER_WC:BOOL=ON' "$BLD/CMakeCache.txt" && echo 1 || echo 0
-}
-
 step_build() {
-    local have
-    have="$(configured_wc)"
-    if [ "$have" != "$WC" ]; then
-        log "$BLD is ${have:+configured with WC=$have}${have:-not configured}; configuring for WC=$WC"
+    if [ ! -f "$BLD/build.ninja" ]; then
+        log "$BLD is not configured; configuring"
         [ -f "$BLD/shim/libps5shim.a" ] || step_shim
         step_configure
     fi

@@ -4,7 +4,7 @@
 <pre id="out">running…</pre>
 <script>
 // Whether the garbage collector sees large shared buffers that a page keeps making and dropping
-// (patches-radv 0145, 0146). A shared buffer's bytes count in one heap only, the creator's: before,
+// (patches 0145, 0146). A shared buffer's bytes count in one heap only, the creator's: before,
 // they counted in no heap at all (so nothing made a collection happen and the memory grew until the
 // process ran out), and before that in every heap it was posted to. Here the main thread makes
 // ?n= shared buffers of ?mb= MB each, touches every page of each so the memory is really used,

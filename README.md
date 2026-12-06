@@ -245,7 +245,7 @@ Mac with Apple silicon. The steps are:
    Mac's in `PS5WK_LOG_HOST`, in `env.local.sh`, which git ignores.
 2. Clone the reference checkouts into `ref/`, which git also ignores. The
    scripts expect exactly these folder names. Each fetch takes only the
-   commit the build uses. `ps5-opengl`, `WebKit`, `PS5_Mesa` and
+   commit the build uses. `WebKit`, `PS5_Mesa` and
    `mihawk-PS5_PayloadSDK` must be at these commits, because the build
    scripts check them out by hash. A plain
    `git clone --depth 1` would get the latest commit instead, and a full
@@ -259,7 +259,6 @@ Mac with Apple silicon. The steps are:
    }
    refclone ps5-payload-sdk https://github.com/ps5-payload-dev/sdk a7685ce8e97ce1f8a4f38253a41d54241c9124f1
    refclone PS5VR https://github.com/kavera001-dev/PS5VR 110f9a795eec413d174571f65ce2fe4233c49424
-   refclone ps5-opengl https://github.com/mihawk-99/ps5-opengl ec06d8c2da0359e274e409046f0a9586965e4010
    refclone pacbrew-repo https://github.com/ps5-payload-dev/pacbrew-repo 722187f0ee246c0d7d57401c8a97de1c7f4e2ff0
    refclone WebKit https://github.com/WebKit/WebKit 15486a017817cad93f25fdffeb013278866970fc
    refclone PS5_Mesa https://github.com/mpereiraesaa/PS5_Mesa 01d70579b8d410d6a482e36c6f184798ae4c83ad
@@ -268,19 +267,16 @@ Mac with Apple silicon. The steps are:
 
    Then build the SDK into `toolchain/ps5-payload-sdk`, as in
    [Setup for the spikes](#setup-for-the-spikes).
-3. `spikes/04-jsc/build.sh` builds libc++ 19 and ICU.
-   `spikes/02-gl-egl/ps5-opengl/build.sh gles` builds ps5-opengl with
-   OpenGL ES and the browser's patches. Next,
-   `PS5_OPENGL_PREFIX=$PWD/toolchain/ps5-opengl-gles-noprof-m8 spikes/02-gl-egl/ps5-opengl/build.sh gles-noprof`
-   installs the build that the browser links against. It is the same
-   build with the per-draw profiling compiled out, and `package.sh` looks
-   for it in that folder. Last, `port/deps/build.sh all` builds the
-   libraries into `toolchain/wpe-sysroot`, and `port/deps/build.sh dawn
-   radv` builds WebGPU's Dawn and RADV, the Vulkan driver under it. See
-   [port/deps/README.md](port/deps/README.md).
+3. `spikes/04-jsc/build.sh` builds libc++ 19 and ICU. Next,
+   `port/deps/build.sh all` builds the libraries into
+   `toolchain/wpe-sysroot`, and `port/deps/build.sh dawn radv dawn-radv`
+   builds RADV, the Vulkan driver everything is drawn with, and WebGPU's
+   Dawn. See [port/deps/README.md](port/deps/README.md).
 4. `port/webkit/build.sh` applies the patches in `port/webkit/patches/` to
-   WebKit and builds it. Then `port/webkit/apps/title/package.sh` writes
-   the title folder. See [port/webkit/README.md](port/webkit/README.md#build).
+   WebKit in `toolchain/wpe-webkit/src-radv` and builds it in
+   `toolchain/wpe-webkit/build-radv`. Then
+   `port/webkit/apps/title/package.sh` writes the title folder. See
+   [port/webkit/README.md](port/webkit/README.md#build).
 5. `tools/upload-title.sh toolchain/wpe-webkit/titles/PPSA99207` copies the
    title to the console, and `tools/launch.sh` registers, starts and stops
    it. The title folder carries the runtime files in `runtime/` and
@@ -297,23 +293,19 @@ the debug tools that files in `/data/ps5webkit` turn on, such as
 addresses of pages and links into some log lines. A release is built with
 no log host, so it has neither.
 
-**The RADV build** is the release build from 0.3.0
-([spikes/15-radv-only/README.md](spikes/15-radv-only/README.md)). It
-draws everything with WebKit's ANGLE on its Vulkan backend over RADV, and
-doesn't use ps5-opengl, so it can skip the ps5-opengl builds in step 3.
-`port/deps/build.sh dawn-radv` builds its Dawn. Then
-`GPU=radv port/webkit/build.sh` builds it in `toolchain/wpe-webkit/build-radv`,
-from the `src-radv` worktree with `port/webkit/patches-radv/` on top. The
-ps5-opengl build in steps 3 and 4 (releases up to 0.2.3) still builds. To
-package the RADV build as a test title next to the installed browser:
+The browser draws everything with WebKit's ANGLE on its Vulkan backend
+over RADV ([spikes/15-radv-only/README.md](spikes/15-radv-only/README.md));
+this is the release build from 0.3.0. The ps5-opengl build that releases up
+to 0.2.3 used was retired on 2026-12-06. To package a build as a test title
+next to the installed browser:
 
 ```sh
-TITLE=PPSA99208 NAME="Parallax RADV test" BLD=toolchain/wpe-webkit/build-radv \
-    OUT=toolchain/wpe-webkit/titles-radv-wip port/webkit/apps/title/package.sh
+TITLE=PPSA99208 NAME="Parallax test" \
+    OUT=toolchain/wpe-webkit/titles-test port/webkit/apps/title/package.sh
 ```
 
-`tools/make-release.sh <version>` builds the release zip from the RADV
-build (`GPU=radv port/webkit/build.sh`, in `build-radv`). It refuses a
+`tools/make-release.sh <version>` builds the release zip from
+`toolchain/wpe-webkit/build-radv`. It refuses a
 working tree with uncommitted changes, since the zip names the commit. The
 zip has the `PPSA99207` folder at the top, as the homebrew catalog
 requires, and the build inside has no log address. For every release, raise

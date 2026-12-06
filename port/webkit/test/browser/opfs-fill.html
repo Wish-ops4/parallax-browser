@@ -4,13 +4,13 @@
 <pre id="out">running…</pre>
 <script>
 // Writes ?gb= GB (default 3) to one file in the origin private file system, in ?chunkmb= MB writes
-// (default 64; or ?chunkkb= KB, for writes below a megabyte), to see the per-site storage quota (patches-radv 0152: min(60% of the disk, 20 GiB,
+// (default 64; or ?chunkkb= KB, for writes below a megabyte), to see the per-site storage quota (patches 0152: min(60% of the disk, 20 GiB,
 // half the free space); the development build logs "[storage] quota for ..."). A write past the
 // quota must fail with QuotaExceededError (or similar) and leave the browser working.
 // ?mode=sync (default): a worker with createSyncAccessHandle; ?mode=writable: createWritable() on
 // the main thread (a FileSystemWritableStream, whose swap file lives in the temporary folder until
 // close()); ?mode=truncate: a worker's sync access handle truncate()s the empty file to ?gb= GB in
-// one call (patches-radv 0161 writes the zeros out). ?name= the file (default fill.bin). ?hold=1 (writable mode): leave the stream open at the end, not closed. ?clear=1: delete
+// one call (patches 0161 writes the zeros out). ?name= the file (default fill.bin). ?hold=1 (writable mode): leave the stream open at the end, not closed. ?clear=1: delete
 // every file of the origin's OPFS root and stop. Logs "OPFS ..." and "OPFS DONE".
 const out = document.getElementById('out');
 const lines = [];

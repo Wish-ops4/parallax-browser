@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- A page that keeps WebGPU callbacks pending all the time: ?chains=N (default 8) chains, each an
      empty submit then await onSubmittedWorkDone(), again at once, for ?seconds=S (default 60).
-     ?map=1 adds a chain of mapAsync(READ)/unmap read-backs. Before patches-radv 0158's budget the
+     ?map=1 adds a chain of mapAsync(READ)/unmap read-backs. Before patches 0158's budget the
      Dawn pump's quick rounds kept the work-queue thread at 100% of a core while callbacks were
      registered continuously; check the CPU with the perf overlay or the title profiler while this
      runs. Logs "CBCHURN <n> callbacks in <s> s (<rate>/s)" every 5 s and "CBCHURN DONE". -->

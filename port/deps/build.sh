@@ -896,11 +896,11 @@ step_dawn() {
     dawn_build dawn "$SYSROOT" dawn
 }
 
-# The GPU=radv browser's Dawn (HANDOVER-radv.md Phase 4): the same Dawn with
+# The browser's Dawn (HANDOVER-radv.md Phase 4): the same Dawn with
 # patches/dawn-radv on top (textures over ANGLE's image memory, spikes/15-radv-only
-# 15e), in its own src/build trees and installed into its own prefix, which only
-# GPU=radv port/webkit/build.sh links (-DPS5WK_DAWN_ROOT). The sysroot's Dawn, which
-# the release builds link, is left as step_dawn made it.
+# 15e), in its own src/build trees and installed into its own prefix, which
+# port/webkit/build.sh links (-DPS5WK_DAWN_ROOT). The sysroot's Dawn (step_dawn)
+# is what the WebGPU spikes link; the browser's build reads its source tree.
 DAWN_RADV_PREFIX="$W/install/dawn-radv"
 step_dawn_radv() {
     log "dawn-radv ${DAWN_COMMIT:0:12} (Dawn + patches/dawn-radv -> ${DAWN_RADV_PREFIX#$ROOT/})"
@@ -1168,7 +1168,7 @@ STEPS_M1=(tools compat zlib brotli libpng libjpeg_turbo libwebp expat libiconv p
           cacert fonts mime xkeyboard_config
           bzip2 xz zstd libarchive)
 STEPS_M2=(dav1d ffmpeg libogg libvorbis opus gstreamer gst_plugins_base gst_plugins_good gst_plugins_bad gst_libav gst_full)
-# Not in any default set (WebGPU builds): build.sh dawn radv; GPU=radv builds: dawn-radv
+# Not in any default set: build.sh dawn radv dawn-radv (the browser needs all three)
 STEPS_GPU=(dawn radv dawn-radv)
 # The torrent daemon (TORRENT-PLAN.md): build.sh torrent
 STEPS_TORRENT=(boost libtorrent)
@@ -1176,7 +1176,7 @@ STEPS_TORRENT=(boost libtorrent)
 if [ "${1:-}" = "--list" ]; then
     echo "# Milestone 1 (default)"; printf '%s\n' "${STEPS_M1[@]}" | tr _ -
     echo "# Milestone 2 (media): build.sh m2"; printf '%s\n' "${STEPS_M2[@]}" | tr _ -
-    echo "# WebGPU builds: build.sh dawn radv (GPU=radv: dawn-radv too)"; printf '%s\n' "${STEPS_GPU[@]}" | tr _ -
+    echo "# RADV and Dawn (the browser needs them): build.sh dawn radv dawn-radv"; printf '%s\n' "${STEPS_GPU[@]}" | tr _ -
     echo "# The torrent daemon: build.sh torrent"; printf '%s\n' "${STEPS_TORRENT[@]}" | tr _ -
     exit 0
 fi

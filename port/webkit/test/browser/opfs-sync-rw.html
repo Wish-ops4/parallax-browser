@@ -4,14 +4,14 @@
 <pre id="out">running…</pre>
 <script>
 // What a FileSystemSyncAccessHandle's write() must do whatever writes the bytes: with pages in the
-// browser process, writes of 64 KB or more are written by the NetworkProcess (patches-radv 0160) and
+// browser process, writes of 64 KB or more are written by the NetworkProcess (patches 0160) and
 // smaller ones by the page's own descriptor, and both must land where one descriptor would have put
 // them. A worker writes patterned data in sizes on both sides of 64 KB and of the 16 MB pieces, with
 // and without { at }, reads everything back and compares every byte. ?mb= the size of the big write
 // (default 40). Needs a secure origin (http://127.0.0.1 counts). Logs "OPFSRW PASS|FAIL <check>" and
 // "OPFSRW DONE <passed>/<checks>"; ?report=1 also posts each line to the server's /log.
 // Also truncate() to a larger size, and a writable stream's write past the end and truncate().
-// On the console (2026-11-26), before patches-radv 0161, the gap checks failed with either writer and
+// On the console (2026-11-26), before patches 0161, the gap checks failed with either writer and
 // without 0160 (the console's file system leaves the unwritten parts of the 64 KB blocks at both
 // ends of a gap as whatever the disk held; 0161 writes zeros), and with pages in their own process
 // about one run in four stopped with NotFoundError while reading the File from getFile() (its

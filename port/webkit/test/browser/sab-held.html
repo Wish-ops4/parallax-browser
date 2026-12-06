@@ -5,7 +5,7 @@
 <script>
 // A long-lived shared memory posted to a worker must not be collected (or its bytes reused) while
 // the worker holds it, even after the main thread dropped every reference of its own and churns
-// enough shared buffers to make collections happen in both heaps (patches-radv 0145, 0146: a shared
+// enough shared buffers to make collections happen in both heaps (patches 0145, 0146: a shared
 // buffer's bytes count in one heap only). The main thread makes ?holdmb= MB (default 512) shared
 // WebAssembly memory and a SharedArrayBuffer of the same size, fills them with a pattern, posts both
 // to the worker, drops them, then churns ?n= x 64 MB shared buffers (default 600) with gc pressure.

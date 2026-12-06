@@ -15,8 +15,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/env.sh" >/dev/null
 # The WebKit build on ANGLE's Vulkan backend over RADV, with WebGL, WebGPU and
-# every patch (GPU=radv port/webkit/build.sh). Releases up to 0.2.3 were the
-# ps5-opengl build (build-webgpu).
+# every patch (port/webkit/build.sh). Releases up to 0.2.3 were the
+# ps5-opengl build (build-webgpu), retired on 2026-12-06.
 BLD="${BLD:-$ROOT/toolchain/wpe-webkit/build-radv}"
 version="${1:-$(git -C "$ROOT" describe --tags --always --dirty)}"
 
@@ -41,9 +41,9 @@ name="parallax-browser-$version"
 out="$ROOT/dist/$name"
 stage="$ROOT/dist/$name-debug"
 
-[[ -f $BLD/build.ninja ]] || { echo "missing $BLD: run GPU=radv port/webkit/build.sh" >&2; exit 1; }
+[[ -f $BLD/build.ninja ]] || { echo "missing $BLD: run port/webkit/build.sh" >&2; exit 1; }
 grep -q '^ENABLE_WEBGPU:BOOL=ON' "$BLD/CMakeCache.txt" || { echo "$BLD is not a WebGPU build" >&2; exit 1; }
-grep -q '^PS5WK_GPU_RADV:[A-Z]*=ON' "$BLD/CMakeCache.txt" || { echo "$BLD is not a GPU=radv build" >&2; exit 1; }
+grep -q '^PS5WK_GPU_RADV:[A-Z]*=ON' "$BLD/CMakeCache.txt" || { echo "$BLD is not a build of port/webkit/build.sh (no PS5WK_GPU_RADV)" >&2; exit 1; }
 # package.sh links every object in title-work/obj: start from an empty one, so
 # nothing left from another build or an experiment gets in.
 rm -rf "$ROOT/toolchain/wpe-webkit/title-work/obj"
@@ -86,7 +86,7 @@ done
 # title's crash test (crash-title-test, /restart?scope=crash's), the disk
 # write test (POST /debug/write-test and the child's "writetest" task), the
 # radv submit log.
-# WebKit's (patches-radv 0159: PS5WKDebugBuild.h from the log host): the
+# WebKit's (patch 0159: PS5WKDebugBuild.h from the log host): the
 # querySelector and Atomics stats, the timers and storage-quota logs, the
 # stream-stall stamps, the WebGPU callback latency log; 0160's
 # opfs-backend-write-min; 0162's file blob and 0163's writable stream logs;

@@ -5,7 +5,7 @@
 <script>
 // A worker with pending setTimeouts runs a synchronous XMLHttpRequest to a slow endpoint
 // (?slow=<url>, default /slow?ms=2000 on this page's server: a server that answers after 2 s).
-// No timer callback may run while the sync XHR is in progress (patches-radv 0154: GLib-caused
+// No timer callback may run while the sync XHR is in progress (patches 0154: GLib-caused
 // timeouts no longer fire the shared DOM timer). The worker records performance.now() for each
 // timer callback and for the start and end of the XHR; a callback inside [start, end] is a FAIL.
 // Timers are set for 100, 300, 600, 1000, 1500 and 1900 ms after the XHR starts (all due during

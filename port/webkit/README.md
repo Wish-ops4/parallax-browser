@@ -36,8 +36,8 @@ says which of the two a page has, where pages run, and whether WebGL and
 WebGPU are on (patch 0164; before, it said "Policy: never", which is
 WebKit's hardware-acceleration preference and not the compositor).
 
-The default tree (WEBGL=1, build-webgl) has WebGL (through a GPU process
-hosted in the title) and Web Audio (AudioContext in the WebProcess, out
+The build has WebGL and WebGPU (through a GPU process hosted in the
+title, on ANGLE's Vulkan backend and Dawn over RADV) and Web Audio (AudioContext in the WebProcess, out
 through ps5audiosink to the title like `<video>`'s sound; WEB_AUDIO=0 builds
 without it; test page test/audio/webaudio.html: decodeAudioData, Ogg
 Vorbis/Opus and WebM Opus, MSE Opus, AudioWorklet, MediaElementAudioSourceNode).
@@ -595,7 +595,7 @@ through them the title's saves. Writable streams, IndexedDB, the cache,
 cookies and downloads are written by payloads (the download service and the
 updater are payloads because of this limit).
 
-**The fix (patches-radv 0160).** With pages in the browser process, every
+**The fix (patch 0160).** With pages in the browser process, every
 `write()` of a `FileSystemSyncAccessHandle` goes to the NetworkProcess
 (`NetworkStorageManager::WriteForSyncAccessHandle`), as a writable stream's
 writes do. The worker hands each piece (16 MB at most) to the main thread
@@ -1921,16 +1921,22 @@ BLD=$PWD/toolchain/wpe-webkit/build-cpu port/webkit/apps/title/package.sh
   them. Not for a real build.
 - WebKit is a static library (`WebKit_LIBRARY_TYPE STATIC` on PS5); the
   executables in `apps/` link it. The title relinks ps5browser's link line
-  with PS5VR's native-app CRT and ps5-opengl (`apps/title/package.sh`).
-- `GPU=radv` (the release build from 0.3.0; `spikes/15-radv-only/README.md`): the
-  title's GL is WebKit's ANGLE on its Vulkan backend over RADV, from the
-  `src-radv` worktree (branch `ps5-radv`, `patches-radv/` on top of
-  `ps5-webgl`) into `build-radv`. ANGLE is built with the Vulkan backend
-  only (0142). `package.sh` sees `PS5WK_GPU_RADV` in the build's cache and
-  links no ps5-opengl: `dlshim.c` hands epoxy ANGLE's entry points,
-  `titlert.c` sends stdout to `/download0/ps5browser.log`, and
+  with PS5VR's native-app CRT (`apps/title/package.sh`).
+- The title's GL is WebKit's ANGLE on its Vulkan backend over RADV (the
+  release build from 0.3.0; `spikes/15-radv-only/README.md`), source
+  `src-radv` (branch `ps5-radv`), build `build-radv`. ANGLE is built with
+  the Vulkan backend only (0142). `dlshim.c` hands epoxy ANGLE's entry
+  points, `titlert.c` sends stdout to `/download0/ps5browser.log`, and
   `titleradv.c` has what RADV needs from the title. The libSceAgc stub is
-  the SDK's.
+  the SDK's. `package.sh` packages only a build configured by `build.sh`
+  (`PS5WK_GPU_RADV` and `USE_DAWN` in its cache).
+- **The ps5-opengl build was retired** (2026-12-06). Releases up to 0.2.3
+  were built on ps5-opengl (Mesa's GL on the PS5 GPU): `GPU=gl`, the
+  default until then, from `src-webgl` (branch `ps5-webgl`) into
+  `build-webgl`, and the RADV build was `patches-radv/` on top of it. There
+  is one series now: `patches/` 0139-0168 were `patches-radv/` (same
+  numbers), and `build.sh` refuses `GPU=gl`, `WEBGL=0`, `WEBGPU=0` and
+  `WC=0`.
 - **Development and release builds** (2026-11-26): a build configured with
   a log host (`PS5WK_LOG_HOST`) is a development build. `apps/CMakeLists.txt`
   then defines `PS5WK_DEBUG_BUILD=1` for ps5browser and ps5wk-child, next
@@ -4664,7 +4670,7 @@ verbose).
   of the home page, each with RESULT lines (load time, flexible memory) and
   screenshots, 12 s apart; 60 s timeout per URL.
 - `[mem]` lines at main, display, web view, every load and every 60 s.
-- The system's splash screen (GPU=radv; `PS5Renderer::hideSplashWhenDue`)
+- The system's splash screen (`PS5Renderer::hideSplashWhenDue`)
   stays up until the first frame with a page in it has been shown (the
   compositor's scene once the page shown has a layer tree, or the CPU
   page), a message, or the menu; 8 s at most. Until 2026-11-25 it went when
