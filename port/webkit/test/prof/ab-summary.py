@@ -98,7 +98,7 @@ def fmt(v, f):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('dirs', nargs='+')
-    ap.add_argument('--elf', default=os.path.join(HERE, '../../../../toolchain/wpe-webkit/build/bin/ps5wk-child'))
+    ap.add_argument('--elf', default=os.path.join(HERE, '../../../../toolchain/wpe-webkit/build-radv/bin/ps5wk-child'))
     args = ap.parse_args()
     runs = []
     for d in args.dirs:

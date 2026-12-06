@@ -2,8 +2,8 @@
  * titlevdec.c - the browser title's hardware video decoder backend
  * (Milestone 2 step 2b): PS5VideoDecoder (wpe-ps5) over Spike 9's vdec2
  * (libSceVideodec2, bound by 13.60 export offsets). Pictures go straight
- * into the GL buffers the renderer hands PS5VideoDecoder (ps5-opengl backs
- * them with GPU-visible direct memory, the decoder's own memory type).
+ * into the GL buffers the renderer hands PS5VideoDecoder (GPU-visible
+ * memory, which the decoder writes into).
  *
  * vdec2_load() must run before the etaHEN unjail (PS5VR: the module does not
  * load after it), so main() calls ps5wk_title_vdec_preload() first thing.

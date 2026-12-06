@@ -244,7 +244,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('files', nargs='+')
     here = os.path.dirname(os.path.abspath(__file__))
-    ap.add_argument('--elf', default=os.path.join(here, '../../../../toolchain/wpe-webkit/build/bin/ps5wk-child'))
+    ap.add_argument('--elf', default=os.path.join(here, '../../../../toolchain/wpe-webkit/build-radv/bin/ps5wk-child'))
     ap.add_argument('--folded')
     ap.add_argument('--thread-ids', action='store_true', help='in --folded, add each thread\'s number to its name (threads that share a name stay apart)')
     ap.add_argument('--top', type=int, default=15)

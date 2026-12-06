@@ -974,16 +974,15 @@ dawn_build() {
     cleanup "$name"
 }
 
-# RADV (the Vulkan driver under Dawn, WebGPU builds): Mesa with the PS5 winsys
+# RADV (the Vulkan driver under ANGLE and Dawn): Mesa with the PS5 winsys
 # from ref/PS5_Mesa at a pinned revision, built against this repo's payload
 # SDK and libc++ into build/radv-ps5, then relinked as one object with only
-# the ICD entry points global (ps5-opengl has a Mesa of its own). Needs
-# ref/PS5_Mesa, ref/mihawk-PS5_PayloadSDK, Homebrew llvm/libclc/
-# spirv-llvm-translator/llvm@18 and the meson venv that
-# spikes/02-gl-egl/ps5-opengl/build.sh makes (port/deps/radv/*.sh).
+# the ICD entry points global. Needs ref/PS5_Mesa,
+# ref/mihawk-PS5_PayloadSDK and Homebrew llvm/libclc/spirv-llvm-translator/
+# llvm@18; build-radv.sh makes its own meson venv (port/deps/radv/*.sh).
 # apps/title/package.sh links build/radv-ps5/radv-local.o.
 step_radv() {
-    log "radv (Vulkan driver for WebGPU builds; port/deps/radv)"
+    log "radv (Vulkan driver under ANGLE and Dawn; port/deps/radv)"
     local t0=$SECONDS
     "$HERE/radv/build-radv.sh"
     "$HERE/radv/radv-object.sh"

@@ -350,8 +350,8 @@ bool PS5Renderer::initialize(char* error, unsigned errorSize)
     }
     m_initialized = true;
     // Hardware decoding: output buffers are GL buffers (persistent, coherent;
-    // ps5-opengl backs them with GPU-visible direct memory, which Videodec2
-    // writes into), made on the render thread.
+    // GPU-visible memory, which Videodec2 writes into), made on the render
+    // thread.
     PS5VideoDecoder::setBufferProvider({
         [](size_t bytes, unsigned* name, uint8_t** map) { return PS5Renderer::singleton().allocateVideoBuffer(bytes, name, map); },
         [](unsigned name, uint8_t*, size_t) { PS5Renderer::singleton().freeVideoBuffer(name); },
@@ -906,9 +906,6 @@ void PS5Renderer::threadMain()
             }
         }
 
-        // The wait for the last frame's flip, before the lock and not inside the first draw under
-        // it: it is most of a frame (13.7 of 16.7 ms), and Dawn waited as long for every
-        // vkQueueSubmit of a page (a WebGPU emulator: 47% of its GPU thread's time, measured).
         // ANGLE's wait for the next swapchain image, now and outside its locks
         // (eglPrepareSwapBuffersANGLE acquires in an unlocked tail call). Left to the frame's
         // first draw into the window, it was made holding the share group's lock (on in this

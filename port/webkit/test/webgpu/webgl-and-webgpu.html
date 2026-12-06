@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- WebGL and WebGPU at the same time (release review G2). In the title,
-     WebGL goes through ps5-opengl and WebGPU through RADV, on one GPU; each
-     driver sets GPU state in one submission and relies on it in the next.
-     The compositor takes the GPU submission lock around a frame's GL work
-     (titleradv.c); WebGL does not. If a RADV submission falling between
-     two of WebGL's breaks WebGL's state, it shows here.
+<!-- WebGL and WebGPU at the same time (release review G2). Written when
+     WebGL went through ps5-opengl and WebGPU through RADV, two drivers on
+     one GPU, each setting GPU state in one submission and relying on it in
+     the next (a GPU submission lock kept them apart). Both are RADV now
+     (WebGL through ANGLE's Vulkan backend), one queue in order; the page
+     still checks that WebGL's state survives WebGPU's submissions.
      Two 320x180 canvases, the same picture drawn each frame: cleared to
      blue, 150 small opaque white quads in the middle band (WebGL: a flush
      every 10; WebGPU: one submit each), a red quad at half alpha blended

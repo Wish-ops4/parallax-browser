@@ -7,7 +7,7 @@
  *   [crash <tag> pid <pid>] stack: +0x... +0x... ...      (stack words that follow a call instruction)
  *
  * "elf +0x..." are addresses in the unstripped ELF (lld puts __ehdr_start at
- * the image base): llvm-addr2line -f -C -e toolchain/wpe-webkit/build/bin/ps5wk-child 0x...
+ * the image base): llvm-addr2line -f -C -e toolchain/wpe-webkit/build-radv/bin/ps5wk-child 0x...
  * The stack line is a scan, not an unwind (no frame pointers at -O2): it
  * lists return-address candidates, innermost first, some of them stale.
  *

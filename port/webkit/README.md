@@ -399,7 +399,7 @@ second press.
   WebGPU works, and video too, under the page (not a turned or translucent
   one, which only the compositor draws). The title falls back to the CPU by itself when the GL scene host
   can't start (`[wc] compositing is on but the scene host is not
-  available`), in a `WC=0` build, and for a page whose GL textures stay over
+  available`), and for a page whose GL textures stay over
   the 160 MB cap (that page gets a new WebProcess that paints on the CPU;
   the next WebProcess composites again). The old opt-in file `compositing`
   is no longer needed and changes nothing.
@@ -1877,41 +1877,30 @@ the next start logged `runtime: /data/ps5webkit is up to date`.
 ```sh
 port/webkit/build.sh                     # src shim configure build
 port/webkit/build.sh src                 # clone + patches (FRESH_SRC=1 re-applies)
-port/webkit/build.sh configure           # cmake (log: toolchain/wpe-webkit/configure.log)
+port/webkit/build.sh configure           # cmake (log: toolchain/wpe-webkit/build-radv/configure.log)
 NINJA_TARGETS="ps5wk-child ps5wk-shot ps5browser" port/webkit/build.sh build
 port/webkit/build.sh export-patches      # after editing the clone: commits -> patches/
 port/webkit/apps/title/package.sh        # title folder -> toolchain/wpe-webkit/titles/PPSA99207
 port/webkit/test/run-shot.sh [url]       # payload-only first light on the console
-
-# CPU-only build (no WC compositor), in toolchain/wpe-webkit/build-cpu:
-WC=0 NINJA_TARGETS="ps5browser ps5wk-child" port/webkit/build.sh build
-BLD=$PWD/toolchain/wpe-webkit/build-cpu port/webkit/apps/title/package.sh
 ```
 
-- **GPU compositing is built in by default** (since 2026-11-02): `WC=1`
-  (`USE_TEXTURE_MAPPER`, `USE_GRAPHICS_LAYER_WC`, patches 0037-0067) is the
-  default, and `ENABLE_MEDIA_CONTROLS_CONTEXT_MENUS` /
-  `ENABLE_VIDEO_USES_ELEMENT_FULLSCREEN` are off in every build (they used
-  to be passed in `EXTRA_CMAKE_ARGS`). The title still paints on the CPU at
-  run time when compositing is off in Settings, the scene host isn't
-  available or a page goes over the GL texture cap (*Settings* above).
-  `WC=0` builds without the compositor; its build dir defaults to
-  `toolchain/wpe-webkit/build-cpu` (logs there too), so the two
-  configurations don't rebuild each other. `build` reconfigures by itself
-  when the build dir was configured with the other `WC` setting.
-- Second worktree: `toolchain/wpe-webkit/src-wc` (branch `ps5-wc`) and
-  `build-wc` were where GPU compositing was developed; `ps5-wc` was merged
-  into `ps5` on 2026-11-02 and the worktree is kept for parallel work (at
-  `ps5`'s commits; build it with `SRC=$PWD/toolchain/wpe-webkit/src-wc
-  BLD=$PWD/toolchain/wpe-webkit/build-wc LOGDIR=$PWD/toolchain/wpe-webkit/build-wc
-  port/webkit/build.sh build`). Commits made there go to `ps5` and are
-  exported from it.
+- **One configuration** (since 2026-12-06): GPU compositing (WC:
+  `USE_TEXTURE_MAPPER`, `USE_GRAPHICS_LAYER_WC`), WebGL and WebGPU, with
+  ANGLE on Vulkan and Dawn over RADV (`PS5WK_GPU_RADV`).
+  `ENABLE_MEDIA_CONTROLS_CONTEXT_MENUS` / `ENABLE_VIDEO_USES_ELEMENT_FULLSCREEN`
+  are off. The title still paints on the CPU at run time when compositing is
+  off in Settings, the scene host isn't available or a page goes over the GL
+  texture cap (*Settings* above). The switches that made other
+  configurations (`GPU=gl`, `WC=0`, `WEBGL=0`, `WEBGPU=0`) were retired with
+  the ps5-opengl build; `build.sh` refuses them.
 
-- Source: `toolchain/wpe-webkit/src`, a clone of `ref/WebKit` that uses its
-  object store through `alternates` (ref/WebKit is never written), sparse
-  (Source/ without libwebrtc). Branch `ps5` = 15486a0178 + one commit per
-  patch; `export-patches` writes them back to `patches/`.
-- Build: `toolchain/wpe-webkit/build` (WC; `build-cpu` for `WC=0`), Release, `-O2 -gline-tables-only`
+- Source: `toolchain/wpe-webkit/src-radv`, branch `ps5-radv` = 15486a0178 +
+  one commit per patch; `export-patches` writes them back to `patches/`. It
+  is a sparse clone of `ref/WebKit` that uses its object store through
+  `alternates` (ref/WebKit is never written), Source/ without libwebrtc; on
+  the machine it was first made on, a worktree of `toolchain/wpe-webkit/src`
+  (whose own branch, `ps5`, is an old one).
+- Build: `toolchain/wpe-webkit/build-radv`, Release, `-O2 -gline-tables-only`
   (`DEBUG_FLAGS=-g0` for the smallest build), ninja, all cores.
 - Toolchain: `prospero-clang` 18 + libc++ 19.1.7 (`toolchain/libcxx19`),
   dependencies from `toolchain/wpe-sysroot` (port/deps, its
@@ -3028,9 +3017,16 @@ fifth in WebKit:
    (`recalculateDurationIfNeeded()`), so `currentTime` stayed at 0.005 and JW
    Player showed "00:00 / 00:00" instead of LIVE; it also paused for
    buffering, which live streams don't, and could freeze there. patches
-   0169: with an adaptive demuxer in the pipeline, its "unknown" duration
-   answer (adaptivedemux2 gives it only for a live manifest) makes the stream
-   live: duration Infinity, `currentTime` advancing.
+   0169: with an adaptive demuxer in the pipeline, its duration answer says
+   whether the stream is live, not the manifest's HTTP response: "unknown"
+   (adaptivedemux2 gives it only for a live manifest) makes it live (duration
+   Infinity, `currentTime` advancing), a duration makes it non-live (a VOD
+   manifest sent chunked, without a Content-Length, had been taken for live:
+   no seeking; and a live playlist that gets its `EXT-X-ENDLIST` becomes
+   seekable, with gst-plugins-good 0005, which makes adaptivedemux2 answer
+   with a duration then). The change is made from the main loop (`platformDuration()`
+   runs inside `duration()` and `currentTime()`), and updates the download
+   buffering flag as the other live/non-live decisions do.
 
 Checked in the title (log-only): playing about 4 s after play(), then 50
 frames/s for 80 s, 0 dropped, `currentTime` and JW Player's position in

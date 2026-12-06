@@ -100,3 +100,38 @@
      } else {
        /* Not finding a matching segment only happens in live (otherwise we would
         * have found a match by stream time) when we are at the live edge. This is normal*/
+--- a/ext/adaptivedemux2/hls/m3u8.c
++++ b/ext/adaptivedemux2/hls/m3u8.c
+@@ -1725,11 +1725,29 @@ gst_hls_media_playlist_recalculate_stream_time (GstHLSMediaPlaylist * playlist,
+   gint iter;
+   GstM3U8MediaSegment *cand, *prev;
+ 
++  g_assert (GST_CLOCK_TIME_IS_VALID (anchor->stream_time));
++
+   if (!g_ptr_array_find (playlist->segments, anchor, &idx)) {
+-    g_assert (FALSE);
++    GstM3U8MediaSegment *first = playlist->segments->len > 0 ?
++        g_ptr_array_index (playlist->segments, 0) : NULL;
++
++    /* A live stream can keep downloading a segment that has just left the
++     * playlist's window (gsthlsdemux-stream.c,
++     * gst_hls_demux_stream_next_after_dropped). The playlist then starts
++     * with the segment after it: go on from that one. Any other anchor
++     * outside the playlist leaves the stream times as they are (this was an
++     * assertion: an abort, or with assertions off a write past the array). */
++    if (first == NULL || first->sequence != anchor->sequence + 1
++        || first->discont_sequence != anchor->discont_sequence) {
++      GST_WARNING ("Segment sn:%" G_GINT64_FORMAT " is not in the playlist: "
++          "stream times not recalculated", anchor->sequence);
++      return;
++    }
++    gst_m3u8_media_segment_fill_partial_stream_times (anchor);
++    first->stream_time = anchor->stream_time + anchor->duration;
++    anchor = first;
++    idx = 0;
+   }
+-
+-  g_assert (GST_CLOCK_TIME_IS_VALID (anchor->stream_time));
+   g_assert (idx != -1);
+ 
+   GST_DEBUG ("Re-calculating stream times from segment #%d %" GST_TIME_FORMAT,

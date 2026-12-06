@@ -42,8 +42,8 @@ curl -s --ftp-create-dirs -T "$js" "$FTP/data/ps5webkit/shot/prof-page.js"
 # The child once, then a pause: let the console settle after a big transfer.
 . "$PS5_PAYLOAD_SDK/toolchain/prospero.sh"
 mkdir -p "$SHOT_OUT/stripped"
-prospero-strip -o "$SHOT_OUT/stripped/ps5wk-child.elf" "${BLD:-$ROOT/toolchain/wpe-webkit/build}/bin/ps5wk-child"
-prospero-strip -o "$SHOT_OUT/stripped/ps5wk-shot.elf" "${BLD:-$ROOT/toolchain/wpe-webkit/build}/bin/ps5wk-shot"
+prospero-strip -o "$SHOT_OUT/stripped/ps5wk-child.elf" "${BLD:-$ROOT/toolchain/wpe-webkit/build-radv}/bin/ps5wk-child"
+prospero-strip -o "$SHOT_OUT/stripped/ps5wk-shot.elf" "${BLD:-$ROOT/toolchain/wpe-webkit/build-radv}/bin/ps5wk-shot"
 if [[ -z ${SKIP_UPLOAD:-} ]]; then
     curl -s --ftp-create-dirs -T "$SHOT_OUT/stripped/ps5wk-child.elf" "$FTP$CHILD_REMOTE"
     [[ -n $SHOT_REMOTE ]] && curl -s --ftp-create-dirs -T "$SHOT_OUT/stripped/ps5wk-shot.elf" "$FTP$SHOT_REMOTE"

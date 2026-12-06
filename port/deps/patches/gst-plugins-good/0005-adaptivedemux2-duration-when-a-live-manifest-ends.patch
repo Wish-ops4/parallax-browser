@@ -1,0 +1,22 @@
+--- a/ext/adaptivedemux2/gstadaptivedemux.c
++++ b/ext/adaptivedemux2/gstadaptivedemux.c
+@@ -2779,6 +2779,19 @@ gst_adaptive_demux_src_query (GstPad * pad, GstObject * parent,
+ 
+         GST_MANIFEST_LOCK (demux);
+         duration = demux->priv->duration;
++        /* The duration is taken when the first manifest is processed, and a
++         * live one has none. A live HLS playlist that ends (EXT-X-ENDLIST)
++         * stops being live without it, so the query had no answer and the
++         * stream had no duration (no seeking). Take it now. */
++        if (!GST_CLOCK_TIME_IS_VALID (duration)) {
++          GstAdaptiveDemuxClass *klass = GST_ADAPTIVE_DEMUX_GET_CLASS (demux);
++          duration = klass->get_duration (demux);
++          if (GST_CLOCK_TIME_IS_VALID (duration)) {
++            GST_INFO_OBJECT (demux, "The manifest isn't live (any more): "
++                "duration %" GST_TIME_FORMAT, GST_TIME_ARGS (duration));
++            demux->priv->duration = duration;
++          }
++        }
+         GST_MANIFEST_UNLOCK (demux);
+ 
+         if (GST_CLOCK_TIME_IS_VALID (duration) && duration > 0) {

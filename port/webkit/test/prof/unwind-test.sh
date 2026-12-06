@@ -6,7 +6,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
-ELF="${1:-$ROOT/toolchain/wpe-webkit/build/bin/ps5wk-child}"
+ELF="${1:-$ROOT/toolchain/wpe-webkit/build-radv/bin/ps5wk-child}"
 N="${2:-3000}"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 cc -O1 -g -Wall -fsanitize=address,undefined -o "$T/unwind-test" "$HERE/unwind-test.c" "$ROOT/port/webkit/apps/common/ps5unwind.c"

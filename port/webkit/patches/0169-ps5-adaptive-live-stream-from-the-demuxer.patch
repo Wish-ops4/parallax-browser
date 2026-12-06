@@ -1,34 +1,60 @@
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 51f30c3bd6..287ec17a62 100644
+index 51f30c3bd6..bee6f26876 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-@@ -1508,7 +1508,24 @@ MediaTime MediaPlayerPrivateGStreamer::platformDuration() const
+@@ -1508,7 +1508,28 @@ MediaTime MediaPlayerPrivateGStreamer::platformDuration() const
  
      int64_t duration = 0;
  
 -    if (!gst_element_query_duration(m_pipeline.get(), GST_FORMAT_TIME, &duration) || !GST_CLOCK_TIME_IS_VALID(duration)) {
 +    bool hasDurationAnswer = gst_element_query_duration(m_pipeline.get(), GST_FORMAT_TIME, &duration);
-+    if (!hasDurationAnswer || !GST_CLOCK_TIME_IS_VALID(duration)) {
 +#if defined(PS5_PAYLOAD_SDK)
-+        // adaptivedemux2 answers the duration query with "unknown" (-1) only for
-+        // a live manifest. The manifest's response had a Content-Length, so it
-+        // was taken for a non-live stream: its duration was 0, then the position
-+        // once playback passed it (recalculateDurationIfNeeded()), and the
-+        // position stayed clamped to that (strmfree.pk: "00:00 / 00:00",
-+        // currentTime 0.005 while playing). It also paused for buffering, which
-+        // live streams don't. A live stream has an infinite duration.
-+        if (hasDurationAnswer && m_hasAdaptiveDemuxer && !m_isLiveStream.value_or(false)) {
-+            GST_INFO_OBJECT(pipeline(), "The adaptive demuxer reports an unknown duration: live stream");
-+            m_isLiveStream = true;
-+            m_cachedDuration = MediaTime::invalidTime();
-+            if (RefPtr player = m_player.get())
-+                player->durationChanged();
++    // With an adaptive demuxer, its answer says whether the stream is live:
++    // adaptivedemux2 answers "unknown" (-1) only for a live manifest, and a
++    // duration otherwise. The manifest's HTTP response doesn't: one with a
++    // Content-Length made a live stream non-live (strmfree.pk: duration 0,
++    // then the position, and the position clamped to it, "00:00 / 00:00";
++    // and it paused for buffering, which live streams don't), and one without
++    // (chunked) makes a VOD stream live (no seeking). The change is made from
++    // the main loop, not here: this is const and runs inside duration() and
++    // currentTime().
++    if (hasDurationAnswer && m_hasAdaptiveDemuxer) {
++        bool demuxerSaysLive = !GST_CLOCK_TIME_IS_VALID(duration);
++        if (demuxerSaysLive != m_isLiveStream.value_or(false) && !m_ps5LivenessUpdatePending.exchange(true)) {
++            RunLoop::mainSingleton().dispatch([weakThis = ThreadSafeWeakPtr { const_cast<MediaPlayerPrivateGStreamer&>(*this) }, demuxerSaysLive] {
++                if (RefPtr self = weakThis.get())
++                    self->ps5SetLiveFromAdaptiveDemuxer(demuxerSaysLive);
++            });
 +        }
++    }
 +#endif
++    if (!hasDurationAnswer || !GST_CLOCK_TIME_IS_VALID(duration)) {
          GST_DEBUG_OBJECT(pipeline(), "Time duration query failed for %s", m_url.string().utf8());
          // https://www.w3.org/TR/2011/WD-html5-20110113/video.html#getting-media-metadata
          // In order to be strict with the spec, consider that not "enough of the media data has been fetched to determine
-@@ -2481,7 +2498,11 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -1521,6 +1542,21 @@ MediaTime MediaPlayerPrivateGStreamer::platformDuration() const
+     return MediaTime(duration, GST_SECOND);
+ }
+ 
++#if defined(PS5_PAYLOAD_SDK)
++void MediaPlayerPrivateGStreamer::ps5SetLiveFromAdaptiveDemuxer(bool isLive)
++{
++    m_ps5LivenessUpdatePending = false;
++    if (m_isLiveStream.value_or(false) == isLive)
++        return;
++    GST_INFO_OBJECT(pipeline(), "The adaptive demuxer reports %s: %s stream", isLive ? "an unknown duration" : "a duration", isLive ? "live" : "non-live");
++    m_isLiveStream = isLive;
++    updateDownloadBufferingFlag();
++    m_cachedDuration = MediaTime::invalidTime();
++    if (RefPtr player = m_player.get())
++        player->durationChanged();
++}
++#endif
++
+ bool MediaPlayerPrivateGStreamer::isMuted() const
+ {
+     bool isMuted = false;
+@@ -2481,7 +2517,11 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
                      }
                  } else
                      contentLength = *contentLengthFromResponse;
@@ -40,7 +66,7 @@ index 51f30c3bd6..287ec17a62 100644
                      m_isLiveStream = !contentLength;
                      if (*m_isLiveStream && WEBKIT_IS_WEB_SRC(m_source.get()) && webKitSrcIsSeekable(WEBKIT_WEB_SRC_CAST(m_source.get())))
                          m_isLiveStream = false;
-@@ -2866,6 +2887,13 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
+@@ -2866,6 +2906,13 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
      String elementClass = String::fromLatin1(unsafeSpan(gst_element_get_metadata(element, GST_ELEMENT_METADATA_KLASS)));
      auto classifiers = elementClass.split('/');
  
@@ -55,10 +81,10 @@ index 51f30c3bd6..287ec17a62 100644
      // is not an issue in 1.22. Streams parsing is not needed for MediaStream cases because we do it
      // upfront for incoming WebRTC MediaStreams. It is however needed for MSE, otherwise decodebin3
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-index ede3db9dae..d4c204bb44 100644
+index ede3db9dae..1104a04880 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-@@ -395,6 +395,11 @@ protected:
+@@ -395,6 +395,13 @@ protected:
      bool m_didErrorOccur { false };
      mutable bool m_isEndReached { false };
      mutable std::optional<bool> m_isLiveStream;
@@ -66,6 +92,8 @@ index ede3db9dae..d4c204bb44 100644
 +    // An adaptive demuxer (hlsdemux2, dashdemux2) is in the pipeline: it says
 +    // whether the stream is live, not the manifest's HTTP response.
 +    std::atomic<bool> m_hasAdaptiveDemuxer { false };
++    mutable std::atomic<bool> m_ps5LivenessUpdatePending { false };
++    void ps5SetLiveFromAdaptiveDemuxer(bool isLive);
 +#endif
  
      bool isSeamlessSeekingEnabled() const;

@@ -1736,6 +1736,9 @@ static gboolean restartPageOnMain(gpointer data)
  * (on by default from 0.2.0; before, a webgpu-on file turned it on), and
  * off with Safer browsing whatever it says. */
 #define NO_WEBGPU_FLAG "/data/ps5webkit/no-webgpu"
+/* RADV's Vulkan entry point: linked into the title (package.sh), not into a
+ * program built without it (the payload-style ps5browser, ps5wk-shot). */
+void* vk_icdGetInstanceProcAddr(void* instance, const char* name) __attribute__((weak));
 static gboolean saferBrowsing;
 
 static gboolean flagFile(const char* path)
@@ -1757,8 +1760,10 @@ static void applyWebContentSettings(void)
         spike_log("settings: WebGL %s%s", webgl ? "on" : "off", saferBrowsing ? " (Safer browsing)" : "");
     }
     /* WebGPU has no WebKitSettings property: it is the feature "WebGPU"
-     * (the WebGPUEnabled preference). */
-    gboolean webgpu = !saferBrowsing && !flagFile(NO_WEBGPU_FLAG);
+     * (the WebGPUEnabled preference). Every build has the feature, so in a
+     * program without the Vulkan driver it stays off: on, pages would find a
+     * navigator.gpu with nothing behind it and not fall back to WebGL. */
+    gboolean webgpu = !saferBrowsing && !flagFile(NO_WEBGPU_FLAG) && vk_icdGetInstanceProcAddr;
     WebKitFeatureList* features = settings ? webkit_settings_get_all_features() : NULL;
     WebKitFeature* feature = features ? webkit_feature_list_find(features, "WebGPU") : NULL;
     if (feature && webkit_settings_get_feature_enabled(settings, feature) != webgpu) {

@@ -4,7 +4,7 @@
  *
  * Built with WebKit (libpas comes from its objects), apps/CMakeLists.txt:
  *   NINJA_TARGETS=ps5wk-lockbench port/webkit/build.sh build
- *   socat -t 300 - TCP:$PS5_HOST:9021 < toolchain/wpe-webkit/build/bin/ps5wk-lockbench
+ *   socat -t 300 - TCP:$PS5_HOST:9021 < toolchain/wpe-webkit/build-radv/bin/ps5wk-lockbench
  * Optional argument line on stdin is not read; everything runs, ~1-2 min.
  *
  * For 1, 2, 4 and 6 threads (OPS operations per thread):
