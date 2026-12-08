@@ -1658,6 +1658,8 @@ static void setMenu(gboolean open)
 {
     if (menuOpen == open)
         return;
+    if (!open)
+        ps5wk_upload_cancel(); /* closing the menu: a page's file request is cancelled */
     menuOpen = open;
     barHover = -1;
     wpe_display_ps5_set_ui_mode(display, open);
@@ -1898,6 +1900,22 @@ static gboolean showRecentUnpack(void)
     g_free(folder);
     g_free(name);
     return shown;
+}
+
+gboolean ps5wk_browser_show_upload(void)
+{
+    if (!tabs || ps5wk_vr_active() || ps5wk_browser_winding_down())
+        return FALSE;
+    choicesOpen = detailsOpen = FALSE;
+    if (!menuOpen)
+        setMenu(TRUE);
+    setSection(SEC_FILES);
+    ps5wk_files_pick_upload();
+    zone = ZONE_LIST;
+    listFocus = 0;
+    keepFocusVisible();
+    redraw();
+    return TRUE;
 }
 
 gboolean ps5wk_browser_show_download_choices(unsigned index)

@@ -37,7 +37,7 @@ static unsigned generation;
 static char* focusName; /* the entry to focus once listed */
 static gboolean focusChoices; /* ... and its dialog opened (ps5wk_files_open_choices) */
 
-enum { MODE_NONE, MODE_MOVE, MODE_COPY, MODE_PICK, MODE_DEFAULT }; /* default: the folder new downloads go to */
+enum { MODE_NONE, MODE_MOVE, MODE_COPY, MODE_PICK, MODE_DEFAULT, MODE_UPLOAD }; /* default: the folder new downloads go to; upload: a page's file request (ps5browser.c) */
 static int mode;
 static char* modeSrc;   /* move, copy: what goes */
 static char* modeName;  /* its name, or the download's file name */
@@ -447,10 +447,32 @@ void ps5wk_files_pick_cancel(unsigned download)
     }
 }
 
+/* A page's <input type=file> asked for a file (ps5browser.c): X on a file
+ * chooses it for the page, X on a folder opens it, Square cancels, and O
+ * (or closing the menu) cancels too. */
+void ps5wk_files_pick_upload(void)
+{
+    clearMode();
+    mode = MODE_UPLOAD;
+    modeName = g_strdup("the page");
+    if (!place)
+        navigate(NULL, NULL);
+    else
+        ps5wk_browser_files_changed(0);
+    say("The page asks for a file: X on it chooses it");
+}
+
+/* The page's file request is over (chosen, cancelled, or the menu closed). */
+void ps5wk_files_upload_end(void)
+{
+    if (mode == MODE_UPLOAD)
+        clearMode();
+}
+
 /* Whether place takes what the mode carries. */
 static gboolean modeTarget(void)
 {
-    if (!place || mode == MODE_NONE)
+    if (!place || mode == MODE_NONE || mode == MODE_UPLOAD)
         return FALSE;
     if (mode == MODE_DEFAULT)
         return g_strcmp0(place, ps5wk_downloads_default_folder()) != 0;
@@ -541,7 +563,12 @@ void ps5wk_files_row(unsigned index, BUIRow* r)
         break;
     case R_PLACE: {
         char* name = ps5wk_files_place_name(place);
-        if (mode != MODE_NONE) {
+        if (mode == MODE_UPLOAD) {
+            snprintf(r->kind, sizeof r->kind, "DIR");
+            snprintf(title, sizeof title, "A page asks for a file: X on one chooses it");
+            snprintf(r->detail, sizeof r->detail, "%s", name);
+            r->tone = BUI_TONE_WARN;
+        } else if (mode != MODE_NONE) {
             const char* verb = mode == MODE_MOVE ? "move" : mode == MODE_COPY ? "copy" : "save";
             if (modeTarget()) {
                 r->action = TRUE;
@@ -660,6 +687,11 @@ void ps5wk_files_hints(unsigned index, const char** cross, const char** square, 
         break;
     case R_ENTRY: {
         gboolean dir = mj_bool(ref.item, "dir"), app = mj_bool(ref.item, "app");
+        if (mode == MODE_UPLOAD) {
+            *cross = dir ? "Open" : "Choose this file";
+            *square = "Cancel";
+            break;
+        }
         if (mode != MODE_NONE) {
             if (dir)
                 *cross = "Open";
@@ -741,6 +773,15 @@ int ps5wk_files_activate(unsigned index, gboolean alternative)
         break;
     case R_ENTRY: {
         gboolean dir = mj_bool(ref.item, "dir"), app = mj_bool(ref.item, "app");
+        if (mode == MODE_UPLOAD && !dir) {
+            /* the page's file: taken, and the menu closes (browserui.c) */
+            char* path = g_strdup(ref.path);
+            clearMode();
+            ps5wk_upload_chosen(path);
+            g_free(path);
+            result = PS5WK_FILES_MENU_CLOSE;
+            break;
+        }
         if (mode != MODE_NONE) {
             if (dir) {
                 navigate(ref.path, NULL);
@@ -791,6 +832,9 @@ void ps5wk_files_square(unsigned index)
         return;
     if (ref.type == R_FAVORITE) {
         manage("favorite", "path", ref.path, "on", "0", NULL);
+        ps5wk_browser_files_changed(-1);
+    } else if (mode == MODE_UPLOAD) {
+        ps5wk_upload_cancel(); /* Square: the page gets no file */
         ps5wk_browser_files_changed(-1);
     } else if (ref.type == R_PLACE && mode != MODE_NONE) {
         if (mode == MODE_PICK)

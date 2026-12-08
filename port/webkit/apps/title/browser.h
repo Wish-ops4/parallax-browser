@@ -252,6 +252,13 @@ void ps5wk_browser_files_choices(int row);
 /* The menu on Files at folder, name focused; with choices name's dialog
  * too (after an unpack: Options). FALSE: in VR, or winding down. */
 gboolean ps5wk_browser_show_in_files(const char* folder, const char* name, gboolean choices);
+/* A page's file request (ps5browser.c): the menu on Files, picking for it.
+ * FALSE: in VR, or winding down, or no tab. */
+gboolean ps5wk_browser_show_upload(void);
+/* The page's file request (ps5browser.c): the file at path (X in Files), or
+ * cancelled (Square, O past the drives, the menu closing). */
+void ps5wk_upload_chosen(const char* path);
+void ps5wk_upload_cancel(void);
 /* downloads.c: the menu on the Downloads list with the dialog of the
  * download at index (one waiting for a folder, X on a finished one). */
 gboolean ps5wk_browser_show_download_choices(unsigned index);
