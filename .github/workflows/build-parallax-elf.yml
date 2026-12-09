@@ -50,6 +50,8 @@ jobs:
           git -C toolchain/ps5-payload-sdk checkout 6dfb63e80473652badecb1bbe56897a884fd0733
           git -C toolchain/ps5-payload-sdk submodule update --init --recursive
           make -C toolchain/ps5-payload-sdk -j"$JOBS"
+          # the prospero-* wrappers call clang/ld.lld/llvm-ar from host/bin; link the Ubuntu LLVM 18 tools there
+          for t in clang clang++ ld.lld llvm-ar; do ln -sf /usr/lib/llvm-18/bin/$t toolchain/ps5-payload-sdk/host/bin/$t; done
 
       - name: Build the dependency sysroot
         run: port/deps/build.sh
