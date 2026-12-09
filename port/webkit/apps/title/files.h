@@ -58,6 +58,11 @@ void ps5wk_files_open(const char* folder, const char* name);
 /* The same, and the dialog for name opened once it is listed (an app
  * folder's: install it, make an image). */
 void ps5wk_files_open_choices(const char* folder, const char* name);
+
+/* A page's file request (ps5browser.c): the Files list picks a file for it.
+ * ps5wk_files_upload_end: the request is over (the mode goes back to normal). */
+void ps5wk_files_pick_upload(void);
+void ps5wk_files_upload_end(void);
 /* Files to choose the folder of the download waiting for one (its id). */
 void ps5wk_files_pick_folder(unsigned download, const char* fileName);
 /* Files to choose the folder new downloads go to (from Settings), at folder:

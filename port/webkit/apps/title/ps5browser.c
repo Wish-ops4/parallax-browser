@@ -1649,10 +1649,55 @@ static gboolean onScriptDialog(WebKitWebView* view, WebKitScriptDialog* dialog, 
     return TRUE;
 }
 
+/* A page's <input type=file> asked for a file. Files picks it (files.c
+ * MODE_UPLOAD). One request at a time, and the page waits on it. A
+ * multiple-file request gets one file; no type filter yet. UNTESTED: not
+ * compiled or run (no WPE build in the sandbox). */
+static WebKitFileChooserRequest* uploadRequest;
+
+void ps5wk_upload_cancel(void)
+{
+    if (!uploadRequest)
+        return;
+    WebKitFileChooserRequest* request = uploadRequest;
+    uploadRequest = NULL;
+    webkit_file_chooser_request_cancel(request);
+    g_object_unref(request);
+    ps5wk_files_upload_end();
+}
+
+void ps5wk_upload_chosen(const char* path)
+{
+    if (!uploadRequest)
+        return;
+    if (!path) {
+        ps5wk_upload_cancel();
+        return;
+    }
+    WebKitFileChooserRequest* request = uploadRequest;
+    uploadRequest = NULL;
+    const char* const files[] = { path, NULL };
+    webkit_file_chooser_request_select_files(request, files);
+    g_object_unref(request);
+}
+
+static gboolean onRunFileChooser(WebKitWebView* view, WebKitFileChooserRequest* request, gpointer data)
+{
+    (void)data;
+    ps5wk_upload_cancel(); /* a new request replaces the one waiting */
+    if (view != webView || !ps5wk_browser_show_upload()) {
+        webkit_file_chooser_request_cancel(request);
+        return TRUE;
+    }
+    uploadRequest = g_object_ref(request);
+    return TRUE;
+}
+
 /* Every tab's view gets these (browserui.c makes the views of live tabs). */
 void ps5wk_connect_web_view(WebKitWebView* view)
 {
     g_signal_connect(view, "script-dialog", G_CALLBACK(onScriptDialog), NULL);
+    g_signal_connect(view, "run-file-chooser", G_CALLBACK(onRunFileChooser), NULL);
     g_signal_connect(webkit_web_view_get_wpe_view(view), "event", G_CALLBACK(onViewEvent), NULL);
     g_signal_connect(view, "load-changed", G_CALLBACK(onLoadChanged), NULL);
     g_signal_connect(view, "load-failed", G_CALLBACK(onLoadFailed), NULL);
