@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      PS5_PAYLOAD_SDK: ${{ github.workspace }}/toolchain/ps5-payload-sdk/host  # the SDK's host/ dir holds bin/prospero-clang
+      PS5_PAYLOAD_SDK: ${{ github.workspace }}/toolchain/ps5-payload-sdk  # headers at the SDK root; the compilers are in host/bin
       LLVM_CONFIG: /usr/bin/llvm-config-18
       JOBS: "4"
       DEBUG_FLAGS: "-g0"
@@ -52,6 +52,7 @@ jobs:
           make -C toolchain/ps5-payload-sdk -j"$JOBS"
           # the prospero-* wrappers call clang/ld.lld/llvm-ar from host/bin; link the Ubuntu LLVM 18 tools there
           for t in clang clang++ ld.lld llvm-ar; do ln -sf /usr/lib/llvm-18/bin/$t toolchain/ps5-payload-sdk/host/bin/$t; done
+          echo "$GITHUB_WORKSPACE/toolchain/ps5-payload-sdk/host/bin" >> "$GITHUB_PATH"
 
       - name: Build the dependency sysroot
         run: port/deps/build.sh
