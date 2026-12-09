@@ -38,7 +38,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config python3 python3-venv \
             ruby perl bison flex gperf gettext autopoint nasm yasm \
-            llvm-18-dev clang-18 libclang-18-dev lld-18
+            llvm-18-dev clang-18 libclang-18-dev lld-18 libglib2.0-dev-bin
+          # port/deps/build.sh hard-codes Homebrew's bison path (macOS); point it at the Ubuntu bison
+          sudo mkdir -p /opt/homebrew/opt/bison/bin && sudo ln -sf "$(command -v bison)" /opt/homebrew/opt/bison/bin/bison
           # the PS5 SDK links with /usr/lib/llvm-18/bin/ld.lld (run 48192974384 failed without it)
           test -e /usr/lib/llvm-18/bin/ld.lld || sudo ln -s "$(command -v ld.lld-18)" /usr/lib/llvm-18/bin/ld.lld
 
