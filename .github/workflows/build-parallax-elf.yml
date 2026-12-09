@@ -38,7 +38,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config python3 python3-venv \
             ruby perl bison flex gperf gettext autopoint nasm yasm \
-            llvm-18-dev clang-18 libclang-18-dev
+            llvm-18-dev clang-18 libclang-18-dev lld-18
+          # the PS5 SDK links with /usr/lib/llvm-18/bin/ld.lld (run 48192974384 failed without it)
+          test -e /usr/lib/llvm-18/bin/ld.lld || sudo ln -s "$(command -v ld.lld-18)" /usr/lib/llvm-18/bin/ld.lld
 
       - name: Fetch and build the PS5 payload SDK (pinned)
         run: |
