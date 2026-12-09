@@ -1,0 +1,66 @@
+# Manual-only experiment: try to build the Parallax (WPE WebKit) browser ELF
+# on a GitHub-hosted runner, and keep ps5browser.elf as an artifact.
+#
+# Expected to fail or time out on a standard runner (about 14 GB of disk, 4
+# cores, 6 hours per job). Known gaps, untested:
+# - The libc++ 19 toolchain (toolchain/libcxx19) has no build script in this
+#   repo, so the WebKit configure step will likely fail for that reason.
+# - env.sh assumes macOS (Homebrew LLVM 18 under /opt/homebrew), so LLVM_CONFIG
+#   is set here for Linux.
+# - The apt package list is a best guess.
+# - The PS5 payload SDK is cloned at the pinned commit used for the multiboot
+#   builds; its build command is a guess too.
+name: build-parallax-elf
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      PS5_PAYLOAD_SDK: ${{ github.workspace }}/toolchain/ps5-payload-sdk
+      LLVM_CONFIG: /usr/bin/llvm-config-18
+      JOBS: "4"
+      DEBUG_FLAGS: "-g0"
+      PS5WK_LOG_HOST: ""
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Install build tools (best guess)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config python3 python3-venv \
+            ruby perl bison flex gperf gettext autopoint nasm yasm \
+            llvm-18-dev clang-18 libclang-18-dev
+
+      - name: Fetch and build the PS5 payload SDK (pinned)
+        run: |
+          git clone --recursive https://github.com/ps5-payload-dev/sdk.git toolchain/ps5-payload-sdk
+          git -C toolchain/ps5-payload-sdk checkout 6dfb63e80473652badecb1bbe56897a884fd0733
+          git -C toolchain/ps5-payload-sdk submodule update --init --recursive
+          make -C toolchain/ps5-payload-sdk -j"$JOBS"
+
+      - name: Build the dependency sysroot
+        run: port/deps/build.sh
+
+      - name: WebKit source and configure
+        run: |
+          port/webkit/build.sh src
+          port/webkit/build.sh configure
+
+      - name: Build the browser payloads
+        run: NINJA_TARGETS="ps5wk-child ps5wk-shot ps5browser" port/webkit/build.sh build
+
+      - name: Keep ps5browser.elf
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps5browser-elf
+          path: toolchain/wpe-webkit/build-radv/**/ps5browser.elf
+          if-no-files-found: error
